@@ -1,4 +1,5 @@
 """The four ways to run a narrator and a planner: Codex CLI, Claude CLI, Anthropic API, manual."""
+import json
 import os
 from pathlib import Path
 
@@ -24,6 +25,14 @@ def default_engine(preference=None):
     """The saved preference when it still works, else the first available engine."""
     ready = available()
     return preference if preference in ready else ready[0]
+
+
+def read_engine_preference(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding='utf-8')).get('engine')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if value in ENGINES else None
 
 
 def create(engine, campaign_dir, model=None, effort='low', planner_effort='medium', timeout=240,

@@ -58,7 +58,7 @@ class PageSourceTests(unittest.TestCase):
     def test_a_failed_first_load_is_retried_and_every_tab_is_refreshed(self):
         cycle = re.search(r"function cycle\(\)\{.*?[\r\n]\}", PAGE, re.S).group(0)
         self.assertFalse('firstTime' in PAGE)
-        self.assertTrue('if(!ready){ready=true;showTabs();loadTab();return}' in cycle)
+        self.assertTrue('if(!ready){ready=true;restoreDraft();showTabs();loadTab();return}' in cycle)
         self.assertTrue('loadConfig()' in cycle)
         self.assertTrue('initialStory()' in cycle)
         self.assertTrue('refreshTab()' in cycle)
@@ -71,8 +71,10 @@ class PageSourceTests(unittest.TestCase):
         search = re.search(r"function searchStory\(\)\{.*?[\r\n]\}", PAGE, re.S).group(0)
         self.assertTrue("d.removeAttribute('id')" in search)
         self.assertTrue("'listEl'" in search)
-        self.assertTrue('openExchange(e.seq)' in search)
-        self.assertTrue('ev.preventDefault();openExchange(e.seq)' in PAGE.split('function npc()')[1])
+        self.assertTrue("'bottomAnchor'" in search)
+        self.assertTrue('passageLink(e.seq' in search)
+        self.assertTrue('passageLink(e.seq' in PAGE.split('function npc()')[1])
+        self.assertTrue('ev.preventDefault();openExchange(seq)' in PAGE)
         opener = re.search(r"function openExchange\(seq\)\{.*?[\r\n]\}", PAGE, re.S).group(0)
         self.assertTrue("location.hash='exchange-'+seq" in opener)
         self.assertTrue('loadTab(seq)' in opener)
@@ -82,6 +84,7 @@ class PageSourceTests(unittest.TestCase):
         new_turns = re.search(r"function newTurns\(\)\{.*?[\r\n]\}", PAGE, re.S).group(0)
         self.assertTrue('!tail' in new_turns)
         self.assertTrue('tail=!target' in PAGE)
+        self.assertEqual(PAGE.count('tail=!r.newer'), 2)
         self.assertTrue('if(tail){scrollList();return}' in PAGE)
 
 

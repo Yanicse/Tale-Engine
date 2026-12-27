@@ -8,7 +8,7 @@ PKG_PARENT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PKG_PARENT))
 from novel_engine.adapters import ModelUnavailable
 from novel_engine.campaign import Campaign
-from novel_engine.engines import ENGINES, create, default_engine
+from novel_engine.engines import ENGINES, create, default_engine, read_engine_preference
 from novel_engine.narration_codex import DEFAULT_NARRATIVE_TIMEOUT
 from novel_engine.narrative import NarrativeLoop
 from novel_engine.resume import ActiveCampaignError, active_campaign
@@ -26,14 +26,6 @@ def choose_engine(preference=None):
         if answer in ('',*ENGINES):
             return answer or default
         print('Type one of: '+', '.join(ENGINES)+'.',file=sys.stderr)
-
-
-def read_engine_preference(path):
-    try:
-        value=json.loads(Path(path).read_text(encoding='utf-8')).get('engine')
-    except (OSError,ValueError,AttributeError):
-        return None
-    return value if value in ENGINES else None
 
 
 def write_engine_preference(path,engine):

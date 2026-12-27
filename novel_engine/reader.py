@@ -11,11 +11,13 @@ import re
 import sqlite3
 
 from . import schema
-from .agenda import Agenda, date, opening_minute
+from .agenda import DEFAULT_PLACE, Agenda, date, opening_minute
 from .abilities import packet as skills_packet
 from .creations import CreationRegistry
 from .planner import WorldPlanner
 from .possessions import packet as possessions_packet
+from .recovery import MAX_GENERATIONS
+from .undo import undoable
 
 PAGE = 20
 SEARCH_LIMIT = 50
@@ -52,6 +54,13 @@ def _clock(minute, config):
     return clock
 
 
+def public_reason(text):
+    """A refusal in words only: its identifiers name private deadlines, people and objects, its minutes date them."""
+    text = re.sub(r'^\w+(?:Error|Unavailable): ', '', text)
+    text = re.sub(r'\b(minute|second) \d+', r'\1 …', text)
+    return re.sub(r'\$?\b[A-Za-z][A-Za-z0-9]*(?:[_:][A-Za-z0-9_.:\[\]-]*[A-Za-z0-9\]])+', '…', text)[:300]
+
+
 class Reader:
     def __init__(self, path):
         self.path = Path(path).resolve()
@@ -79,6 +88,39 @@ class Reader:
             return {'phase': 'no_scene', 'scene': '', 'pending_action': None}
         return json.loads(con.execute('SELECT payload FROM session WHERE id=1').fetchone()[0])
 
+    def _pending(self, con, action, state_version):
+        """What the waiting action needs: the last refusal, the answers left and the button that helps.
+
+        Nothing is written, so the counters are read as they are; RecoveryBudget creates its rows."""
+        if not action:
+            return None
+        request_id = action['request_id']
+
+        def one(table, column, key=request_id):
+            row = con.execute(f'SELECT {column} FROM {table} WHERE request_id=?', (key,)).fetchone() \
+                if self._table(con, table) else None
+            return row[0] if row else None
+
+        root = one('action_recovery_roots', 'root_id') or (action.get('previous_request_ids') or [request_id])[0]
+        used = one('action_recovery_budget', 'generations', root) or 0
+        history = json.loads(one('action_recovery_budget', 'history', root) or '[]')
+        limit = max([MAX_GENERATIONS, *(item['limits']['generations'] for item in history
+                                        if item.get('repair_id') and item['state_version'] == state_version)])
+        status = one('narrative_attempts', 'status')
+        kept = bool(one('narrative_attempts', 'proposal'))
+        final = json.loads(one('requests', 'result') or '{}')
+        if final.get('status') == 'rejected':
+            advice, reason = 'reevaluate', final.get('reason', '')
+        elif status == 'failure' or status == 'in_progress' and not kept:
+            advice, reason = 'retry', one('narrative_attempts', 'reason') or ''
+        else:  # Nothing generated yet, a search to use, or an answer already received: resuming is the way on.
+            advice, reason = 'resume', ''
+        # Only an answer already received can go on without a new call.
+        if used >= limit and (advice != 'resume' or status == 'required_context' or not kept):
+            advice = 'unblock'
+        return {'text': action['text'], 'advice': advice, 'reason': public_reason(reason), 'answer_kept': kept,
+                'answers_left': max(0, limit - used)}
+
     def state(self):
         with closing(self._connect()) as con:
             state, config = self._campaign(con)
@@ -90,7 +132,9 @@ class Reader:
                     'clock': _clock(state['world_minute'], config),
                     'scene': session.get('scene', ''), 'phase': session.get('phase'),
                     'has_pending_action': bool(session.get('pending_action')),
+                    'pending': self._pending(con, session.get('pending_action'), state['state_version']),
                     'exchange_count': count, 'last_seq': last,
+                    'undo': undoable(self.path),
                     'creations_tab': config.get('creation_format') == '1',
                     # Page presentation: character name and subtitle are free per campaign.
                     'character': config.get('player_name'),
@@ -108,12 +152,20 @@ class Reader:
                 'language': language, **{**theme, 'labels': labels_for(language, theme['labels'])},
                 'ui_language': language_code(language)}
 
-    def story(self, before=None, n=PAGE):
+    def story(self, before=None, n=PAGE, after=None):
+        """The last exchanges, those before a given one, or those that follow it."""
         n = max(1, min(_whole(n, 'n'), 100))
         before = None if before is None else _whole(before, 'before')
+        after = None if after is None else _whole(after, 'after')
         with closing(self._connect()) as con:
             if not self._table(con, 'exchanges'):
-                return {'exchanges': [], 'older': False}
+                return {'exchanges': [], 'older': False, 'newer': False}
+            if after is not None:
+                rows = con.execute('SELECT seq,role,content FROM exchanges WHERE role IN (?,?) AND seq>? ORDER BY seq LIMIT ?',
+                                   (*ROLES, after, n + 1)).fetchall()
+                older = con.execute('SELECT 1 FROM exchanges WHERE role IN (?,?) AND seq<=? LIMIT 1',
+                                    (*ROLES, after)).fetchone() is not None
+                return {'exchanges': [dict(row) for row in rows[:n]], 'older': older, 'newer': len(rows) > n}
             params = [*ROLES]
             where = 'role IN (?,?)'
             if before is not None:
@@ -122,7 +174,30 @@ class Reader:
             rows = con.execute(f'SELECT seq,role,content FROM exchanges WHERE {where} ORDER BY seq DESC LIMIT ?',
                                (*params, n + 1)).fetchall()
             older = len(rows) > n
-            return {'exchanges': [dict(row) for row in reversed(rows[:n])], 'older': older}
+            return {'exchanges': [dict(row) for row in reversed(rows[:n])], 'older': older, 'newer': before is not None}
+
+    def _days(self, con, config):
+        """Fictional day on which each answer ends: [(seq where the turn starts, seq of the answer, day)]."""
+        if not self._table(con, 'exchanges'):
+            return []
+        minutes = dict(con.execute('''SELECT e.seq,json_extract(r.result,'$.world_minute_after')
+            FROM requests r JOIN exchanges e ON e.message_id=r.request_id||':narrator' '''))
+        opening, days, start = opening_minute(config), [], None
+        for seq, role, message in con.execute('SELECT seq,role,message_id FROM exchanges WHERE role IN (?,?) ORDER BY seq', ROLES):
+            minute = 0 if message == 'initial_scene' else minutes.get(seq)
+            if role == 'narrator' and minute is not None:
+                days.append((start if start is not None else seq, seq, date(minute, opening).split(',')[0]))
+            start = seq if role == 'player' else None
+        return days
+
+    def days(self):
+        """Where each fictional day begins in the story."""
+        with closing(self._connect()) as con:
+            found = []
+            for start, _, day in self._days(con, self._campaign(con)[1]):
+                if not found or found[-1]['day'] != day:
+                    found.append({'day': day, 'seq': start})
+            return {'days': found}
 
     def search(self, query):
         query = (query or '').strip()
@@ -211,11 +286,18 @@ class Reader:
             entries = agenda.entries('player', required_through=state['world_minute']) if agenda.exists() else []
             visible = ('entry_id', 'title', 'actor', 'location', 'kind', 'due_minute', 'status', 'date')
             return {'clock': {'date': _clock(state['world_minute'], config)['date']},
-                    'events': [{key: item[key] for key in visible if key in item} for item in entries]}
+                    'events': [{key: item[key] for key in visible if key in item
+                                and not (key == 'location' and item[key] == DEFAULT_PLACE)} for item in entries]}
 
     def summaries(self):
         with closing(self._connect()) as con:
-            return _clean({'summaries': WorldPlanner(con).summaries('player', 10)})
+            items = WorldPlanner(con).summaries('player', 10)
+            days = self._days(con, self._campaign(con)[1])
+            for item in items:
+                covered = [day for _, seq, day in days if item['start_seq'] <= seq <= item['end_seq']]
+                if covered:
+                    item['days'] = [covered[0], covered[-1]]
+            return _clean({'summaries': items})
 
     def abilities(self, query=''):
         with closing(self._connect()) as con:

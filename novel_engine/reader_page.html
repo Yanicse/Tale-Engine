@@ -114,7 +114,8 @@ mark{background:var(--highlight);color:inherit;border-radius:2px}
 ::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
 .empty{color:var(--muted);font:italic 18px var(--serif);text-align:center;padding:10px 0}
 #topAnchor{text-align:center;margin-bottom:22px}
-#topAnchor button{font-size:13px;color:var(--muted)}
+#bottomAnchor{text-align:center;margin:6px 0 22px}
+#topAnchor button,#bottomAnchor button{font-size:13px;color:var(--muted)}
 
 .turn{margin:0 0 6px;animation:entryBody .5s ease both}
 @keyframes entryBody{from{opacity:0;transform:translateY(6px)}}
@@ -127,6 +128,7 @@ mark{background:var(--highlight);color:inherit;border-radius:2px}
 .ornament::before,.ornament::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--gold))}
 .ornament::after{background:linear-gradient(270deg,transparent,var(--gold))}
 .ornament i{width:8px;height:8px;background:var(--gold);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.turn{scroll-margin-top:84px}
 .turn>a{display:inline-block;margin:0 0 18px;font:14px var(--sans)}
 
 h2{display:flex;align-items:center;gap:14px;font:600 14px/1.2 var(--title);letter-spacing:.24em;text-transform:uppercase;color:var(--muted);margin:2em 0 1em}
@@ -155,6 +157,7 @@ details p{font-family:var(--serif);font-size:18px}
 .search{display:flex;gap:8px;margin:0 0 18px}
 .search input{flex:1;min-width:0;padding:9px 16px}
 .search button{color:var(--accent)}
+.search select{max-width:9.5em}
 .state-list{font:13px/1.4 var(--sans);color:var(--muted);text-align:center;letter-spacing:.05em;margin:0 0 14px}
 
 /* Scene */
@@ -211,7 +214,7 @@ footer.busy::before{opacity:1;animation:sweep 1.6s linear infinite}
 .input textarea::placeholder{color:var(--muted);font-style:italic}
 .input textarea:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 24%,transparent)}
 .input .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.input select{font:15px var(--sans);color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 12px}
+.input select,.search select{font:15px var(--sans);color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 12px}
 .input .status{font:13.5px/1.4 var(--sans);color:var(--muted);flex:1;min-width:10ch}
 .input .status:not(:empty){animation:background .3s}
 @keyframes background{from{opacity:0}}
@@ -220,6 +223,16 @@ footer.busy::before{opacity:1;animation:sweep 1.6s linear infinite}
 #send{display:inline-flex;align-items:center;gap:8px;background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 88%,white),var(--accent));color:var(--background);border-color:var(--accent);font-weight:700;letter-spacing:.04em;padding:8px 20px;box-shadow:0 6px 14px -8px var(--accent)}
 #waiting{display:contents}
 #waiting button{font-size:13px;padding:5px 11px;color:var(--blood);border-color:color-mix(in srgb,var(--blood) 50%,transparent)}
+#waiting button.advised{background:var(--blood);border-color:var(--blood);color:var(--background);font-weight:700}
+#undoBox{border-left:3px solid var(--gold);padding:2px 12px;font:14px/1.45 var(--sans);color:var(--text);overflow-wrap:anywhere}
+#undoBox p{margin:2px 0 8px}
+#undoBox .controls button{font-size:13px;padding:5px 11px}
+#undo{font-size:13px;color:var(--muted)}
+#elapsed{font:13.5px/1.4 var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
+#waiting .pending{order:-1;flex-basis:100%;border-left:3px solid var(--blood);padding:2px 12px;font:14px/1.45 var(--sans);color:var(--text);overflow-wrap:anywhere}
+#waiting .pending p{margin:2px 0}
+#waiting .pending .said{font-style:italic;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#waiting .pending .why{color:var(--muted)}
 .fab{position:absolute;right:16px;top:-54px;width:40px;height:40px;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px -6px var(--shadow);border-color:var(--gold);color:var(--gold)}
 .fab[hidden]{display:none}
 
@@ -261,6 +274,8 @@ html,body,.card,.action,.scene-text,.hpRow,nav,.navbar,footer,.chip,textarea,sel
   .clock .dial{display:none}
   .emblem{width:46px;height:46px}
   .action{margin-left:5%}
+  .search{flex-wrap:wrap}
+  .search select{max-width:none;flex:1 1 100%}
   .narration p.dialogue,.scene-text p.dialogue{margin-left:.2em;padding-left:.7em}
   .scene-text{padding:22px 20px}
   #theme span{display:none}
@@ -315,6 +330,7 @@ html,body,.card,.action,.scene-text,.hpRow,nav,.navbar,footer,.chip,textarea,sel
 <div class="sidePanel">
 <div class="tileRow"><span data-t="settings.text_size">Text size</span><div><button type="button" id="size-minus" aria-label="Decrease text size" data-t-aria="settings.decrease">A-</button><span id="size-val"></span><button type="button" id="size-plus" aria-label="Increase text size" data-t-aria="settings.increase">A+</button></div></div>
 <div class="tileRow"><span data-t="settings.immersive">Immersive mode</span><button type="button" id="zen" aria-pressed="false" data-t="settings.text_only">Text only</button></div>
+<div class="tileRow"><span data-t="settings.notify">When the answer is ready</span><button type="button" id="notify" aria-pressed="false" data-t="settings.notify_me">Notify me</button></div>
 </div></details>
 <button id="audioBtn" type="button" aria-pressed="false" aria-label="Ambient sound" title="Ambient sound (off by default)" data-t-aria="audio.label" data-t-title="audio.title"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span data-t="audio.button">Sound</span></button>
 <button id="theme" type="button" aria-label="Change theme" data-t-aria="theme.change" data-mode="auto">
@@ -338,12 +354,15 @@ html,body,.card,.action,.scene-text,.hpRow,nav,.navbar,footer,.chip,textarea,sel
 </div>
 <form class="input" id="input">
 <button id="jumpDown" class="fab" type="button" aria-label="Go to the latest exchange" data-t-aria="jump.latest" hidden><svg class="ico" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+<div id="undoBox" role="group" hidden></div>
 <textarea id="text" rows="2" placeholder="What does your character do? (Ctrl+Enter to send)" aria-label="Action" data-t-aria="input.aria"></textarea>
 <div class="controls">
 <select id="engine" aria-label="Narrator engine" data-t-aria="engine.aria"></select>
 <button id="micro" type="button" aria-pressed="false" aria-label="Dictate the action" data-t-aria="dictate.aria">&#127908; Dictate</button>
 <button id="send" type="submit" data-t="send">Send</button>
+<button id="undo" type="button" title="Take back the last action and its answer" data-t="undo.button" data-t-title="undo.hint" hidden>Undo</button>
 <span id="waiting" class="controls"></span>
+<span id="elapsed" aria-hidden="true"></span>
 <span class="status" id="status" role="status"></span>
 </div></form></footer>
 <script>
@@ -571,23 +590,57 @@ function turn(e){
 function initialStory(seq){
   clearList(content);
   var f=el('form','search');var field=el('input');field.type='search';field.placeholder=tr('search.story');field.setAttribute('aria-label',tr('search.story'));field.value=query;
-  var ok=el('button',null,tr('search.button'));ok.type='submit';f.appendChild(field);f.appendChild(ok);
+  var ok=el('button',null,tr('search.button'));ok.type='submit';f.appendChild(field);f.appendChild(ok);dayChoice(f);
   f.addEventListener('submit',function(ev){ev.preventDefault();query=field.value.trim();query?searchStory():initialStory()});
   content.appendChild(f);
   if(query){searchStory();return}
   var topAnchor=el('div');topAnchor.id='topAnchor';content.appendChild(topAnchor);
   var listEl=el('div');listEl.id='listEl';content.appendChild(listEl);
+  var bottomAnchor=el('div');bottomAnchor.id='bottomAnchor';content.appendChild(bottomAnchor);
   var fromHash=/^#exchange-(\d+)$/.exec(location.hash),target=Number(seq)||(fromHash?Number(fromHash[1]):0);
-  // The slice of a jump ends at its exchange: the list is not the tail until the latest exchanges are loaded.
+  // From a chosen exchange, the story is read onward: a few exchanges before it, then what follows.
   tail=!target;storyLoading=true;
-  get('/api/story?n=20'+(target?'&before='+(target+1):'')).then(function(r){
-    storyLoading=false;olderLoaded=r.older;first=r.exchanges.length?r.exchanges[0].seq:null;
-    showMore(topAnchor);
+  (target?Promise.all([get('/api/story?n=4&before='+target),get('/api/story?n=20&after='+(target-1))]).then(function(p){
+    return {exchanges:p[0].exchanges.concat(p[1].exchanges),older:p[0].older,newer:p[1].newer};
+  }):get('/api/story?n=20')).then(function(r){
+    if(document.getElementById('listEl')!==listEl)return;
+    storyLoading=false;olderLoaded=r.older;tail=!r.newer;first=r.exchanges.length?r.exchanges[0].seq:null;
+    showMore(topAnchor);showNext(bottomAnchor);
     r.exchanges.forEach(function(e){listEl.appendChild(turn(e))});
-    newest=state?state.exchange_count:0;listEl.dataset.loaded='1';
-    if(target){var c=document.getElementById('exchange-'+target);if(c){c.scrollIntoView();return}}
-    scrollList();
+    newest=state?state.last_seq:0;listEl.dataset.loaded='1';
+    var c=target?document.getElementById('exchange-'+target):null;
+    if(c)c.scrollIntoView();else scrollList();
+    bottomVisible();
   }).catch(function(e){storyLoading=false;error(e)});
+}
+// A turn sent from this page is followed to its answer, unless the reader scrolls elsewhere meanwhile.
+var following=false;
+['wheel','touchmove'].forEach(function(name){window.addEventListener(name,function(){following=false},{passive:true})});
+function openEnd(){query='';history.replaceState(null,'',location.pathname+location.search);initialStory()}
+function passageLink(seq,label){
+  var a=el('a',null,label);a.href='#exchange-'+seq;
+  a.addEventListener('click',function(ev){ev.preventDefault();openExchange(seq)});return a;
+}
+function dayChoice(form){
+  get('/api/days').then(function(r){
+    if(r.days.length<2||!form.isConnected)return;
+    var s=el('select');s.id='days';s.setAttribute('aria-label',tr('day.jump'));
+    var none=el('option',null,tr('day.jump'));none.value='';s.appendChild(none);
+    r.days.forEach(function(d){var o=el('option',null,d.day);o.value=d.seq;s.appendChild(o)});
+    s.addEventListener('change',function(){if(s.value)openExchange(Number(s.value))});form.appendChild(s);
+  }).catch(function(){});
+}
+function lastShown(listEl){return listEl.lastChild?Number(listEl.lastChild.id.replace('exchange-','')):0}
+function showNext(bottomAnchor){
+  clearList(bottomAnchor);if(tail)return;
+  var b=el('button',null,tr('newer'));b.type='button';
+  b.addEventListener('click',function(){
+    var listEl=document.getElementById('listEl');b.disabled=true;
+    get('/api/story?n=20&after='+lastShown(listEl)).then(function(r){
+      r.exchanges.forEach(function(e){if(!document.getElementById('exchange-'+e.seq))listEl.appendChild(turn(e))});
+      tail=!r.newer;showNext(bottomAnchor);bottomVisible();
+    }).catch(error);
+  });bottomAnchor.appendChild(b);
 }
 
 function showMore(topAnchor){
@@ -614,12 +667,11 @@ function searchStory(){
   get('/api/search?q='+encodeURIComponent(asked)).then(function(r){
     if(asked!==query)return;
     // The results take the place of the story list; clearing the search brings the list back.
-    ['topAnchor','listEl'].forEach(function(id){var n=document.getElementById(id);if(n)n.remove()});
+    ['topAnchor','listEl','bottomAnchor'].forEach(function(id){var n=document.getElementById(id);if(n)n.remove()});
     var zone=el('div');zone.appendChild(el('p','state-list',tr('search.results',{n:r.exchanges.length,q:asked})));
     r.exchanges.forEach(function(e){
       // The id belongs to the exchange of the story list, never to its copy in the results.
-      var d=turn(e);d.removeAttribute('id');var link=el('a',null,tr('open_story'));link.href='#exchange-'+e.seq;
-      link.addEventListener('click',function(ev){ev.preventDefault();openExchange(e.seq)});d.appendChild(link);zone.appendChild(d);
+      var d=turn(e);d.removeAttribute('id');d.appendChild(passageLink(e.seq,tr('open_story')));zone.appendChild(d);
     });
     var old=document.getElementById('results');if(old)old.remove();
     zone.id='results';content.appendChild(zone);
@@ -627,15 +679,26 @@ function searchStory(){
 }
 
 function newTurns(){
-  // An older slice never receives the latest exchanges after a gap: the jump button reloads the tail.
-  if(current!=='story'||query||!state||!tail)return;
-  if(state.exchange_count===newest)return;
-  var jumpDown=atBottom();var listEl=document.getElementById('listEl');if(!listEl||!listEl.dataset.loaded)return;
-  var last=listEl.lastChild?Number(listEl.lastChild.id.replace('exchange-','')):0;
+  if(current!=='story'||query||!state)return;
+  if(state.last_seq===newest)return;
+  var jumpDown=atBottom()||following;var listEl=document.getElementById('listEl');if(!listEl||!listEl.dataset.loaded)return;
+  var last=lastShown(listEl);
+  if(state.last_seq<last){openEnd();return}  // The last turn was taken back.
+  // An older slice never receives the latest exchanges after a gap: the next ones are read in order.
+  if(!tail){newest=state.last_seq;return}
   get('/api/story?n=100').then(function(r){
+    // Taken back then played again: an exchange still shown is no longer in the story.
+    var from=r.exchanges.length?r.exchanges[0].seq:0,known={};r.exchanges.forEach(function(e){known[e.seq]=true});
+    if([].some.call(listEl.children,function(d){var s=Number(d.id.replace('exchange-',''));return s>=from&&!known[s]})){openEnd();return}
     // Two refreshes can overlap: an exchange already on the page is never added again.
-    r.exchanges.forEach(function(e){if(e.seq>last&&!document.getElementById('exchange-'+e.seq)){var d=turn(e);reveal(d);listEl.appendChild(d)}});
-    newest=state.exchange_count;if(jumpDown)scrollList();
+    var start=null;
+    r.exchanges.forEach(function(e){if(e.seq>last&&!document.getElementById('exchange-'+e.seq)){
+      var d=turn(e);reveal(d);listEl.appendChild(d);start=start||d;if(e.role==='narrator')following=false;
+    }});
+    newest=state.last_seq;if(!jumpDown||!start)return;
+    // Reading starts at the action just played, not at the end of its answer.
+    var before=start.previousElementSibling;
+    (before&&before.querySelector('.action')&&!start.querySelector('.action')?before:start).scrollIntoView();
   }).catch(error);
 }
 
@@ -650,7 +713,22 @@ function scene(){
   else dialClone.style.display='none';
   holder.appendChild(tx);content.appendChild(holder);
   var s=el('div','scene-text');paragraphs(s,state.scene||tr('scene.none'),true);content.appendChild(s);
-  if(state.has_pending_action)content.appendChild(cardBadge(tr('pending.title'),tr('pending.badge'),'blood',[tr('pending.text')]));
+  if(state.has_pending_action&&!busyNow)content.appendChild(cardBadge(tr('pending.title'),tr('pending.badge'),'blood',[tr('pending.text')]));
+}
+
+// Values of the save read as words: figures with separators, identifiers without underscores.
+function num(v){return typeof v==='number'?v.toLocaleString(cfg.ui_language||'en'):v}
+function readable(t){return String(t).replace(/\b[a-z0-9]+(?:_[a-z0-9]+)+\b/g,function(m){return m.replace(/_/g,' ')})}
+function place(v){
+  if(!v)return tr('place.unknown');
+  var held=/^on:(?:npc:)?([a-z0-9_]+)$/.exec(v);
+  if(held)return held[1]==='player'?tr('place.on_you'):tr('place.held_by',{name:held[1].split('_').map(capitalize).join(' ')});
+  return /^[a-z0-9_:.-]+$/.test(v)?capitalize(v.replace(/[_:]+/g,' ')):v;
+}
+// "black_cap_1" is "Black cap"; the number stays when there are several of them.
+function objectName(key,keys){
+  var base=key.replace(/_\d+$/,''),same=keys.filter(function(k){return k.replace(/_\d+$/,'')===base});
+  return capitalize((same.length>1?key:base).replace(/_/g,' '));
 }
 
 function possessions(){
@@ -661,15 +739,16 @@ function possessions(){
     var purse=Object.keys(r.purse||{}),g=el('div','grid');
     purse.forEach(function(k){
       var c=el('div','card purse-card');c.appendChild(gi('coins'));
-      var b=el('div');b.appendChild(el('div','purse-label',r.purse[k].label||k));b.appendChild(el('div','purse-amount',r.purse[k].balance));c.appendChild(b);g.appendChild(c);
+      var b=el('div');b.appendChild(el('div','purse-label',r.purse[k].label||k));b.appendChild(el('div','purse-amount',num(r.purse[k].balance)));c.appendChild(b);g.appendChild(c);
     });
     content.appendChild(g);
     if(!purse.length)content.appendChild(el('p','empty',tr('purse.none')));
     content.appendChild(el('h2',null,tr('tab.possessions')));
     var g2=el('div','grid');
-    Object.keys(r.possessions||{}).forEach(function(k){
-      var v=r.possessions[k];var q=(v.quantity===null||v.quantity===undefined)?tr('quantity.not_counted'):String(v.quantity);
-      g2.appendChild(cardBadge(capitalize(k.replace(/_/g,' ')),q+(v.unit?' '+v.unit:''),'gold',[tr('precision.'+(v.quantity_precision||'exact'))+', '+(v.location||tr('place.unknown')),v.description],pickIcon(ICONS_OBJECTS,k.replace(/_/g,' '),'chest',v.description)));
+    Object.keys(r.possessions||{}).forEach(function(k,i,keys){
+      var v=r.possessions[k],counted=v.quantity!==null&&v.quantity!==undefined;
+      var about=counted&&v.quantity_precision==='approximate'?tr('precision.approximate')+', ':'';
+      g2.appendChild(cardBadge(objectName(k,keys),counted?num(v.quantity)+(v.unit?' '+v.unit:''):tr('quantity.not_counted'),'gold',[about+place(v.location),v.description],pickIcon(ICONS_OBJECTS,k.replace(/_/g,' '),'chest',v.description)));
     });
     content.appendChild(g2);
     content.appendChild(el('h2',null,tr('projects.title')));
@@ -689,8 +768,8 @@ function agenda(){
     var ch=el('div','chrono');
     r.events.forEach(function(e){
       var c=el('div','card');c.appendChild(el('p','date-evt',e.date));
-      var t=el('div','headRow'),h=el('h3');h.appendChild(gi(pickIcon(ICONS_PLACES,e.title+' '+(e.location||'').replace(/_/g,' '),'hourglass')));h.appendChild(document.createTextNode(e.title));t.appendChild(h);t.appendChild(el('span','badge',word('status',e.status)));c.appendChild(t);
-      if(e.location){var pl=el('p','tagline');pl.appendChild(el('b',null,tr('place.label')));pl.appendChild(document.createTextNode(e.location));c.appendChild(pl)}
+      var t=el('div','headRow'),h=el('h3');h.appendChild(gi(pickIcon(ICONS_PLACES,e.title+' '+(e.location||'').replace(/_/g,' '),'hourglass')));h.appendChild(document.createTextNode(readable(e.title)));t.appendChild(h);t.appendChild(el('span','badge',word('status',e.status)));c.appendChild(t);
+      if(e.location){var pl=el('p','tagline');pl.appendChild(el('b',null,tr('place.label')));pl.appendChild(document.createTextNode(place(e.location)));c.appendChild(pl)}
       ch.appendChild(c);
     });
     if(r.events.length)content.appendChild(ch);
@@ -721,7 +800,7 @@ function npc(){
           if(p.description.length){zone=el('details');zone.appendChild(el('summary',null,tr('npc.passages')));c.appendChild(zone)}
           p.excerpts.forEach(function(e){
             paragraphs(zone,e.text);
-            if(e.seq){var a=el('a',null,tr('npc.see'));a.href='#exchange-'+e.seq;a.addEventListener('click',function(ev){ev.preventDefault();openExchange(e.seq)});zone.appendChild(a)}
+            if(e.seq)zone.appendChild(passageLink(e.seq,tr('npc.see')));
           });
         }
         if(!p.description.length&&!p.excerpts.length)c.appendChild(el('p','empty',tr('npc.no_description')));
@@ -737,7 +816,11 @@ function summaries(){
   return get('/api/summaries').then(function(r){
     if(current!=='summaries')return;
     clearList(content);
-    r.summaries.slice().reverse().forEach(function(s){var c=el('div','card');c.appendChild(el('h3',null,s.reference));paragraphs(c,s.text||'');content.appendChild(c)});
+    r.summaries.slice().reverse().forEach(function(s){
+      var c=el('div','card'),d=s.days||[];
+      c.appendChild(el('h3',null,!d.length?tr('tab.summaries'):d[0]===d[1]?d[0]:tr('summaries.days',{from:d[0],to:d[1]})));
+      paragraphs(c,s.text||'');c.appendChild(passageLink(s.start_seq,tr('open_story')));content.appendChild(c);
+    });
     if(!r.summaries.length)content.appendChild(el('p','empty',tr('summaries.none')));
   }).catch(error);
 }
@@ -748,7 +831,7 @@ function abilities(){
     clearList(content);
     function resourceBar(key,current,maximum,extraClass){
       var row=el('div','hpRow'+(extraClass?' '+extraClass:'')),line=el('div','barRow');
-      line.appendChild(el('span',null,tr(key)));line.appendChild(el('b',null,current+' / '+maximum));row.appendChild(line);
+      line.appendChild(el('span',null,tr(key)));line.appendChild(el('b',null,num(current)+' / '+num(maximum)));row.appendChild(line);
       var gauge=el('div','gauge'),fill=el('i');
       gauge.setAttribute('role','progressbar');gauge.setAttribute('aria-label',tr(key));
       gauge.setAttribute('aria-valuemin','0');gauge.setAttribute('aria-valuemax',String(maximum));gauge.setAttribute('aria-valuenow',String(current));
@@ -762,7 +845,7 @@ function abilities(){
     var topbar=el('div','filters'),zone=el('div');
     function phaseOf(c){var f=String(c.form||'').toLowerCase();return f.indexOf('always')>=0?'always':(f.indexOf('night')>=0&&f.indexOf('day')<0?'night':(f.indexOf('day')>=0&&f.indexOf('night')<0?'day':'other'))}
     function card(c){
-      var cost=c.default_mana_cost===null?tr('cost.limits'):(c.default_mana_cost===0?tr('cost.zero'):tr('cost.default',{'default':c.default_mana_cost,full:c.full_power_mana_cost}));
+      var cost=c.default_mana_cost===null?tr('cost.limits'):(c.default_mana_cost===0?tr('cost.zero'):tr('cost.default',{'default':num(c.default_mana_cost),full:num(c.full_power_mana_cost)}));
       var k=el('div','card'),d=el('details'),s=el('summary');
       s.style.cssText='display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none';
       var h=el('h3');h.style.margin='0';h.appendChild(gi(pickIcon(ICONS_ABILITIES,c.name,'magic-swirl')));h.appendChild(document.createTextNode(c.name));s.appendChild(h);
@@ -821,18 +904,20 @@ function loadTab(seq){
   return shown;
 }
 
+var pageTitle='',unread=false;
 function applyTitles(name){
   var h=document.getElementById('titleEl'),parts=(cfg.title||tr('title.default')).split('{name}'),span=document.createElement('span');
   span.id='name';span.textContent=name;clearList(h);h.appendChild(document.createTextNode(parts[0]));
   if(parts.length>1){h.appendChild(span);h.appendChild(document.createTextNode(parts.slice(1).join(name)))}else{span.hidden=true;h.appendChild(span)}
-  document.title=parts.length>1?h.textContent:parts[0];
+  pageTitle=parts.length>1?h.textContent:parts[0];document.title=(unread?String.fromCharCode(0x25CF)+' ':'')+pageTitle;
 }
 // Novel pack presentation (/api/config): texts, labels, palette, icons, mood. Nothing of any universe lives in this page.
 var ENGINE_NAMES={codex:'Codex',claude:'Claude',api:'Anthropic API'};
+function engineStorageKey(){return cfg.engine_preference?'reader-engine:'+cfg.engine_preference:'reader-engine'}
 // Engines come from the server: those that cannot run here are listed but disabled.
 function fillEngines(list,fallback){
   var sel=document.getElementById('engine'),saved=null;sel.textContent='';
-  try{saved=localStorage.getItem('reader-engine')}catch(e){}
+  try{saved=localStorage.getItem(engineStorageKey())}catch(e){}
   list.forEach(function(e){var o=el('option');o.value=e.id;o.textContent=(e.id==='manual'?tr('engine.manual'):(ENGINE_NAMES[e.id]||e.id))+(e.available?'':tr('engine.unavailable'));o.disabled=!e.available;sel.appendChild(o)});
   var usable=list.filter(function(e){return e.available}).map(function(e){return e.id});
   sel.value=usable.indexOf(saved)>=0?saved:(usable.indexOf(fallback)>=0?fallback:(usable[0]||''));
@@ -881,8 +966,8 @@ function refreshTab(){
 function cycle(){
   var retry=cfgLoaded?Promise.resolve():loadConfig().then(function(){if(cfgLoaded)ready=false});
   retry.then(function(){return get('/api/state')}).then(function(e){
-    var before=state;state=e;renderHeader();waitingButtons();updateClock();applyTheme();
-    if(!ready){ready=true;showTabs();loadTab();return}
+    var before=state;state=e;renderHeader();waitingButtons();undoButton();updateClock();applyTheme();
+    if(!ready){ready=true;restoreDraft();showTabs();loadTab();return}
     if(before&&before.creations_tab!==e.creations_tab)showTabs();
     var listEl=document.getElementById('listEl');
     if(current==='story'&&!query&&!storyLoading&&!(listEl&&listEl.dataset.loaded)&&!fieldBusy())initialStory();
@@ -891,9 +976,44 @@ function cycle(){
   }).catch(error);
 }
 
-var poller=null;
+var poller=null,ticker=null,waitingSince=0,busyNow=false,prefs={size:null,zen:false,notify:false};
 function status(t){document.getElementById('status').textContent=t||''}
-function setBusy(busy){if(busy)stopDictation();document.getElementById('send').disabled=busy;document.getElementById('text').disabled=busy;document.getElementById('micro').disabled=busy||!Reco;document.getElementById('footer').classList.toggle('busy',busy)}
+// Time spent waiting, counted by the server so that a reload does not restart it.
+function showElapsed(){var s=Math.max(0,Math.floor((Date.now()-waitingSince)/1000));document.getElementById('elapsed').textContent=Math.floor(s/60)+':'+('0'+s%60).slice(-2)}
+function startClock(seconds){waitingSince=Date.now()-(seconds||0)*1000;showElapsed();if(!ticker)ticker=setInterval(showElapsed,1000)}
+function stopClock(){if(ticker)clearInterval(ticker);ticker=null;document.getElementById('elapsed').textContent=''}
+// The end of a turn is signalled when the page is in the background: a mark in the title, and a notification if asked.
+function notifies(){return prefs.notify&&'Notification' in window&&Notification.permission==='granted'}
+function signalReady(text){
+  if(!document.hidden)return;
+  unread=true;document.title=String.fromCharCode(0x25CF)+' '+pageTitle;
+  if(notifies())try{var n=new Notification(pageTitle,{body:text,tag:'reader'});n.onclick=function(){window.focus();n.close()}}catch(e){}
+}
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&unread){unread=false;document.title=pageTitle}});
+document.getElementById('notify').addEventListener('click',function(){
+  if(notifies()){prefs.notify=false;applySettings();return}
+  if(!('Notification' in window)){status(tr('notify.unavailable'));return}
+  Notification.requestPermission().then(function(p){prefs.notify=p==='granted';applySettings();if(!prefs.notify)status(tr('notify.unavailable'))});
+});
+// The text being written survives a reload; it is dropped once its turn is recorded.
+function stored(name){return 'reader-'+name+':'+(state?state.campaign:'')}
+function keep(name,text){if(state)try{text?localStorage.setItem(stored(name),text):localStorage.removeItem(stored(name))}catch(e){}}
+function kept(name){try{return localStorage.getItem(stored(name))||''}catch(e){return ''}}
+function saveDraft(){keep('draft',document.getElementById('text').value)}
+function restoreDraft(){
+  // The page was closed during a turn that has ended since: its action is played, not to be sent again.
+  var sent=kept('sent').trim();
+  if(sent&&state.undo&&state.undo.answered&&state.undo.text.trim()===sent){if(kept('draft').trim()===sent)keep('draft','');keep('sent','')}
+  var f=document.getElementById('text');if(!f.value)f.value=kept('draft');
+}
+function dropSentText(){
+  // Resuming an older action must not erase what was typed since.
+  var f=document.getElementById('text'),text=f.value.trim();
+  if(text===kept('sent').trim()||(state&&state.pending&&text===state.pending.text.trim()))f.value='';
+  keep('sent','');saveDraft();
+}
+document.getElementById('text').addEventListener('input',saveDraft);
+function setBusy(busy){busyNow=busy;undoButton();waitingButtons();if(busy)stopDictation();document.getElementById('send').disabled=busy;document.getElementById('text').disabled=busy;document.getElementById('micro').disabled=busy||!Reco;document.getElementById('footer').classList.toggle('busy',busy)}
 // Dictation: the recognized text is only placed in the field, never sent. Sending stays a separate gesture, after review.
 var Reco=window.SpeechRecognition||window.webkitSpeechRecognition,reco=null;
 var MIC_LABEL=String.fromCharCode(0xD83C,0xDFA4)+' Dictate';var LISTENING=false;
@@ -919,7 +1039,7 @@ function startDictation(){
   };
   reco.onend=function(){
     setField('');reco=null;btn.setAttribute('aria-pressed','false');btn.textContent=MIC_LABEL;
-    if(LISTENING)status(tr('dictation.finished'));
+    saveDraft();if(LISTENING)status(tr('dictation.finished'));
     field.focus();
   };
   try{reco.start()}catch(e){reco=null;status(tr('dictation.failed')+e.message)}
@@ -929,20 +1049,28 @@ function startDictation(){
   else b.addEventListener('click',startDictation)})();
 function waitingButtons(){
   var z=document.getElementById('waiting');clearList(z);
-  if(!state||!state.has_pending_action)return;
-  [['resume',tr('turn.resume')],['retry',tr('turn.retry')],['reevaluate',tr('turn.reevaluate')]].forEach(function(m){
-    var b=el('button',null,m[1]);b.type='button';b.addEventListener('click',function(){send(m[0])});z.appendChild(b);
+  if(!state||!state.has_pending_action||busyNow)return;  // While the narrator writes, there is nothing to decide.
+  var p=state.pending||{advice:'resume',text:'',reason:''};
+  var box=el('div','pending');
+  if(p.text)box.appendChild(el('p','said',tr('pending.action')+p.text));
+  if(p.reason)box.appendChild(el('p','why',tr('pending.reason')+p.reason));
+  box.appendChild(el('p',null,tr('pending.'+p.advice+(p.advice==='retry'&&!p.answer_kept?'_lost':''),{n:p.answers_left})));
+  z.appendChild(box);
+  ['resume','retry','reevaluate'].forEach(function(mode){
+    var b=el('button',mode===p.advice?'advised':null,tr('turn.'+mode));b.type='button';b.title=tr('pending.hint.'+mode);
+    b.addEventListener('click',function(){send(mode)});z.appendChild(b);
   });
 }
 function followTurn(){
   get('/api/turn').then(function(t){
-    if(t.in_progress){setBusy(true);status(tr('turn.writing'));if(!poller)poller=setInterval(followTurn,2000);return}
-    if(poller){clearInterval(poller);poller=null}
-    setBusy(false);
+    if(t.in_progress){setBusy(true);status(tr('turn.writing'));startClock(t.seconds);if(!poller)poller=setInterval(followTurn,2000);return}
+    var waited=!!poller;if(poller){clearInterval(poller);poller=null}
+    stopClock();setBusy(false);
+    if(waited)signalReady(tr(!t.error&&t.result&&(t.result.status==='recorded'||t.result.status==='question')?'notify.ready':'notify.stopped'));
     if(t.error)status(tr('turn.failure')+t.error);
     else if(t.result){
       var st=t.result.status;
-      if(st==='recorded'||st==='question'||st==='resume'){status(tr('turn.recorded'));document.getElementById('text').value=''}
+      if(st==='recorded'||st==='question'||st==='resume'){status(tr('turn.recorded'));dropSentText()}
       else status(tr('turn.not_recorded',{status:st})+(t.result.reason?': '+t.result.reason:''));
     }
     cycle();
@@ -953,21 +1081,45 @@ function send(mode){
   var text=document.getElementById('text').value;
   if(mode==='new'&&!text.trim())return;
   var engine=document.getElementById('engine').value;
-  try{localStorage.setItem('reader-engine',engine)}catch(e){}
+  try{localStorage.setItem(engineStorageKey(),engine)}catch(e){}
+  if(mode==='new')keep('sent',text);
+  following=current==='story';
   setBusy(true);status(tr('turn.sending'));
   fetch('/api/turn',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text,engine:engine,mode:mode})})
     .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status)})})
     .then(followTurn).catch(function(e){setBusy(false);status(tr('turn.refused')+e.message)});
+}
+// Taking back the last turn: always confirmed, the save is copied first by the engine.
+function undoButton(){
+  var available=!!(state&&state.undo)&&!busyNow,box=document.getElementById('undoBox');
+  document.getElementById('undo').hidden=!available||!box.hidden;
+  if(!available||box.dataset.text!==state.undo.text){box.hidden=true;clearList(box);document.getElementById('undo').hidden=!available}
+}
+document.getElementById('undo').addEventListener('click',function(){
+  var box=document.getElementById('undoBox');clearList(box);box.dataset.text=state.undo.text;
+  box.appendChild(el('p',null,tr(state.undo.answered?'undo.confirm':'undo.confirm_pending',{text:state.undo.text.length>160?state.undo.text.slice(0,160)+String.fromCharCode(0x2026):state.undo.text})));
+  var row=el('div','controls'),yes=el('button',null,tr('undo.yes')),no=el('button',null,tr('undo.no'));
+  yes.type=no.type='button';yes.addEventListener('click',takeBack);
+  no.addEventListener('click',function(){box.hidden=true;undoButton();document.getElementById('undo').focus()});
+  row.appendChild(yes);row.appendChild(no);box.appendChild(row);box.hidden=false;undoButton();no.focus();
+});
+function takeBack(){
+  document.getElementById('undoBox').hidden=true;setBusy(true);status(tr('undo.working'));
+  fetch('/api/undo',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||r.status);return j})})
+    .then(function(j){
+      setBusy(false);var f=document.getElementById('text');
+      if(j.status!=='undone'){status(tr('undo.nothing'));cycle(false);return}
+      if(!f.value.trim()){f.value=j.text;saveDraft()}
+      status(tr('undo.done'));cycle(false);
+    }).catch(function(e){setBusy(false);status(tr('undo.failed')+e.message)});
 }
 document.getElementById('input').addEventListener('submit',function(ev){ev.preventDefault();send('new')});
 document.getElementById('text').addEventListener('keydown',function(ev){if(ev.key==='Enter'&&(ev.ctrlKey||ev.metaKey)){ev.preventDefault();send('new')}});
 
 // "Go to the bottom" button: visible in the story when the page was scrolled up.
 function bottomVisible(){document.getElementById('jumpDown').hidden=!(current==='story'&&!query&&(!tail||!atBottom()&&window.scrollY>200))}
-document.getElementById('jumpDown').addEventListener('click',function(){
-  if(tail){scrollList();return}
-  history.replaceState(null,'',location.pathname+location.search);loadTab();
-});
+document.getElementById('jumpDown').addEventListener('click',function(){if(tail){scrollList();return}openEnd()});
 window.addEventListener('scroll',bottomVisible,{passive:true});
 
 // Paper grain drawn locally on a canvas (the security policy forbids data: images).
@@ -979,12 +1131,13 @@ window.addEventListener('scroll',bottomVisible,{passive:true});
 
 
 // Reader settings: text size and immersive mode, remembered in the browser.
-var SIZES=[16,17,18,19,20,21,22,24,26,28],prefs={size:null,zen:false};
+var SIZES=[16,17,18,19,20,21,22,24,26,28];
 function applySettings(){
   var r=document.documentElement,def=window.innerWidth<=640?19:21,t=prefs.size||def;
   if(prefs.size)r.style.setProperty('--bodyFont',t+'px');else r.style.removeProperty('--bodyFont');
   document.getElementById('size-val').textContent=t+' px';
   r.classList.toggle('zen',prefs.zen);document.getElementById('zen').setAttribute('aria-pressed',prefs.zen?'true':'false');
+  document.getElementById('notify').setAttribute('aria-pressed',notifies()?'true':'false');
   try{localStorage.setItem('reader-settings',JSON.stringify(prefs))}catch(e){}
 }
 function changeSize(delta){
@@ -994,7 +1147,7 @@ function changeSize(delta){
 document.getElementById('size-minus').addEventListener('click',function(){changeSize(-1)});
 document.getElementById('size-plus').addEventListener('click',function(){changeSize(1)});
 document.getElementById('zen').addEventListener('click',function(){prefs.zen=!prefs.zen;applySettings()});
-try{var saved=JSON.parse(localStorage.getItem('reader-settings')||'null');if(saved){prefs.size=SIZES.indexOf(saved.size)>=0?saved.size:null;prefs.zen=!!saved.zen}}catch(e){}
+try{var saved=JSON.parse(localStorage.getItem('reader-settings')||'null');if(saved){prefs.size=SIZES.indexOf(saved.size)>=0?saved.size:null;prefs.zen=!!saved.zen;prefs.notify=!!saved.notify}}catch(e){}
 applySettings();
 
 function loadConfig(){

@@ -305,14 +305,14 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(self.request('/api/nonexistent')[0], 404)
         self.assertEqual(self.server.server_address[0], '127.0.0.1')
 
-    def post(self, body, host=None, origin=None, ctype='application/json'):
+    def post(self, body, host=None, origin=None, ctype='application/json', path='/api/turn'):
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
         headers = {'Content-Type': ctype}
         if host:
             headers['Host'] = host
         if origin:
             headers['Origin'] = origin
-        connection.request('POST', '/api/turn', body=json.dumps(body).encode('utf-8'), headers=headers)
+        connection.request('POST', path, body=json.dumps(body).encode('utf-8'), headers=headers)
         response = connection.getresponse()
         body = response.read()
         connection.close()
@@ -335,6 +335,74 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(state['result'], {'status': 'recorded'})
         self.assertIsNone(state['error'])
         command.assert_called_once_with('I look.', 'claude', 'new')
+
+    def test_reader_uses_the_campaign_engine_preference(self):
+        path = self.campaign.path.parent / 'novel_engine.json'
+        path.write_text(json.dumps({'engine': 'codex'}), encoding='utf-8')
+        with mock.patch('novel_engine.narration_claude.find_claude', return_value='claude'), \
+                mock.patch('novel_engine.narration_codex.find_codex', return_value='codex'), \
+                mock.patch.object(Turns, 'cast', return_value=True) as cast:
+            config = self.get('/api/config')
+            self.assertEqual(config['default_engine'], 'codex')
+            self.assertEqual(config['engine_preference'], 'codex')
+            self.assertEqual(self.post({'text': 'I look.'})[0], 202)
+            self.assertEqual(self.post({'text': 'I wait.', 'engine': 'claude'})[0], 202)
+        self.assertEqual(cast.call_args_list, [
+            mock.call('I look.', 'codex', 'new'), mock.call('I wait.', 'claude', 'new')])
+
+    def test_the_story_can_be_read_onward_and_opened_at_a_day(self):
+        page = self.get('/api/story?n=5&after=10')
+        self.assertEqual([item['seq'] for item in page['exchanges']], [11, 12, 13, 14, 15])
+        self.assertEqual((page['older'], page['newer']), (True, True))
+        last = self.get('/api/state')['last_seq']
+        self.assertFalse(self.get(f'/api/story?n=100&after={last - 3}')['newer'])
+        self.assertEqual(self.get('/api/story?n=5&after=0')['older'], False)
+        self.assertEqual(self.request('/api/story?after=soon')[0], 400)
+        self.assertEqual(self.get('/api/days')['days'], [{'day': 'D0', 'seq': 1}])
+        with self.campaign.transaction() as con:
+            top = con.execute('SELECT MAX(seq) FROM exchanges').fetchone()[0]
+            for number, minute in enumerate((1500, 1600, 4400)):
+                con.execute('INSERT INTO requests VALUES (?,?,?)',
+                            (f'day{number}', 'x', check_json({'status': 'recorded', 'world_minute_after': minute})))
+                for role in ('player', 'narrator'):
+                    con.execute('INSERT INTO exchanges(message_id,role,content) VALUES (?,?,?)', (f'day{number}:{role}', role, 'x'))
+        # A day opens on the action of its first turn; a day without a turn is not listed.
+        self.assertEqual(self.get('/api/days')['days'], [{'day': 'D0', 'seq': 1}, {'day': 'D1', 'seq': top + 1},
+                                                         {'day': 'D3', 'seq': top + 5}])
+
+    def test_undo_takes_back_the_last_action_and_returns_its_text(self):
+        from novel_engine.undo import save_point
+        self.assertIsNone(self.get('/api/state')['undo'])
+        self.assertEqual(self.post({}, path='/api/undo'), (200, {'status': 'nothing_to_undo', 'text': ''}))
+        before = self.get('/api/story?n=100')
+        save_point(self.campaign)
+        self.campaign.begin_action('I open the crate.')
+        self.assertEqual(self.get('/api/state')['undo'], {'text': 'I open the crate.', 'answered': False})
+        for refused in ({'host': 'evil.example'}, {'origin': 'http://evil.example'}):
+            self.assertEqual(self.post({}, path='/api/undo', **refused)[0], 403)
+        self.assertEqual(self.post({}, path='/api/undo', ctype='text/plain')[0], 415)
+        self.assertEqual(self.request('/api/undo')[0], 404)
+        self.assertEqual(self.post({}, path='/api/undo'), (200, {'status': 'undone', 'text': 'I open the crate.'}))
+        self.assertEqual(self.get('/api/story?n=100'), before)
+        self.assertFalse(self.get('/api/state')['has_pending_action'])
+
+    def test_undo_waits_for_the_turn_in_progress(self):
+        lent = [sys.executable, '-c', "import time;time.sleep(1.2);print('{\"status\":\"recorded\"}')"]
+        with mock.patch.object(Turns, 'command', return_value=lent):
+            self.assertEqual(self.post({'text': 'I look.', 'engine': 'claude'})[0], 202)
+            self.assertEqual(self.post({}, path='/api/undo')[0], 409)
+            self.assertIsInstance(self.get('/api/turn')['seconds'], int)
+            self.assertNotIn('seconds', self.wait_turn())
+
+    def test_a_reminder_without_a_place_shows_none_and_a_summary_names_its_days(self):
+        with self.campaign.transaction() as con:
+            Agenda(con)._put({'entry_id': 'public:2', 'expected_revision': -1, 'title': 'Check: open_lodging', 'actor': 'x',
+                              'location': 'place of the agreement', 'kind': 'verification', 'due_minute': 6000, 'conditions': [],
+                              'references': ['demo:initial_configuration'], 'audience': ['narrator', 'player'], 'interrupt': False,
+                              'status': 'planned', 'reason': 'x', 'outcome_event_index': None}, 'test', 0)
+        places = {item['entry_id']: item.get('location') for item in self.get('/api/agenda')['events']}
+        self.assertEqual((places['public:1'], places['public:2']), ('here', None))
+        self.assertEqual(self.get('/api/summaries')['summaries'][0]['days'], ['D0', 'D0'])
 
     def test_dictation_only_fills_the_field_and_never_sends(self):
         page = (ROOT / 'novel_engine/reader_page.html').read_text(encoding='utf-8')
@@ -359,6 +427,79 @@ class ReaderTests(unittest.TestCase):
         with mock.patch.object(Turns, 'command', return_value=broken):
             self.assertEqual(self.post({'text': 'I jump.'})[0], 202)
             self.assertIn('boom', self.wait_turn()['error'])
+
+    def test_refused_turn_is_reported_without_private_identifiers(self):
+        refusal = {'status': 'technical_stop', 'reason': 'ValueError: Forgotten deadline: world:' + SECRET + 'siege (due minute 90).'}
+        lent = [sys.executable, '-c', 'print(' + repr(json.dumps(refusal)) + ')']
+        with mock.patch.object(Turns, 'command', return_value=lent):
+            self.assertEqual(self.post({'text': 'I wait.'})[0], 202)
+            self.assertEqual(self.wait_turn()['result'],
+                             {'status': 'technical_stop', 'reason': 'Forgotten deadline: … (due minute …).'})
+
+    def waiting(self, attempt=None, reason='', refusal='', generations=0, history=(), kept=True):
+        """Leave one action waiting, in the state an interrupted or refused answer gives it."""
+        with self.campaign.transaction() as con:
+            for table in ('narrative_attempts', 'action_recovery_roots', 'action_recovery_budget'):
+                con.execute('DROP TABLE IF EXISTS ' + table)
+            con.execute("DELETE FROM requests WHERE request_id='waiting'")
+            session = json.loads(con.execute('SELECT payload FROM session WHERE id=1').fetchone()[0])
+            session['pending_action'] = {'request_id': 'waiting', 'text': 'I knock.', 'previous_request_ids': ['first']}
+            con.execute('UPDATE session SET payload=?', (json.dumps(session),))
+            if attempt:
+                con.execute('CREATE TABLE narrative_attempts (request_id TEXT PRIMARY KEY, status TEXT, proposal TEXT, reason TEXT)')
+                con.execute('INSERT INTO narrative_attempts VALUES (?,?,?,?)',
+                            ('waiting', attempt, SECRET + 'answer' if kept else None, reason))
+            if refusal:
+                con.execute('INSERT INTO requests VALUES (?,?,?)',
+                            ('waiting', 'x', json.dumps({'status': 'rejected', 'reason': refusal})))
+            if generations:
+                con.execute('CREATE TABLE action_recovery_roots (request_id TEXT PRIMARY KEY, root_id TEXT)')
+                con.execute('INSERT INTO action_recovery_roots VALUES (?,?)', ('waiting', 'first'))
+                con.execute('CREATE TABLE action_recovery_budget (request_id TEXT PRIMARY KEY, generations INTEGER, '
+                            'searches INTEGER, history TEXT)')
+                con.execute('INSERT INTO action_recovery_budget VALUES (?,?,?,?)',
+                            ('first', generations, 0, json.dumps(list(history))))
+        before = sha(self.campaign.path)
+        pending = self.get('/api/state')['pending']
+        self.assertEqual(sha(self.campaign.path), before)
+        self.assertEqual(pending.pop('text'), 'I knock.')
+        self.assertEqual(pending.pop('answer_kept'), bool(attempt and kept))
+        return pending
+
+    def test_waiting_action_names_the_useful_button(self):
+        self.assertIsNone(self.get('/api/state')['pending'])
+        self.assertEqual(self.waiting(), {'advice': 'resume', 'reason': '', 'answers_left': 2})
+        self.assertEqual(self.waiting('proposal', generations=1), {'advice': 'resume', 'reason': '', 'answers_left': 1})
+        self.assertEqual(self.waiting('failure', 'ValueError: Forgotten deadline: secret:' + SECRET + '1', generations=1),
+                         {'advice': 'retry', 'reason': 'Forgotten deadline: …', 'answers_left': 1})
+        self.assertEqual(self.waiting('proposal', refusal='Unknown object: ' + SECRET + 'blade.', generations=1),
+                         {'advice': 'reevaluate', 'reason': 'Unknown object: ….', 'answers_left': 1})
+        self.assertEqual(self.waiting('receipt', generations=2), {'advice': 'resume', 'reason': '', 'answers_left': 0})
+        self.assertEqual(self.waiting('required_context', SECRET + 'query', generations=1),
+                         {'advice': 'resume', 'reason': '', 'answers_left': 1})
+        self.assertEqual(self.waiting('required_context', SECRET + 'query', generations=2),
+                         {'advice': 'unblock', 'reason': '', 'answers_left': 0})
+        # An outage or a call cut short leaves no answer: only a new call helps.
+        self.assertEqual(self.waiting('failure', 'ModelUnavailable: Limit reached.', generations=1, kept=False),
+                         {'advice': 'retry', 'reason': 'Limit reached.', 'answers_left': 1})
+        self.assertEqual(self.waiting('in_progress', generations=1, kept=False),
+                         {'advice': 'retry', 'reason': '', 'answers_left': 1})
+        self.assertEqual(self.waiting('failure', 'Empty narration refused', generations=2),
+                         {'advice': 'unblock', 'reason': 'Empty narration refused', 'answers_left': 0})
+
+    def test_page_says_when_no_answer_was_kept(self):
+        page = (ROOT / 'novel_engine/reader_page.html').read_text(encoding='utf-8')
+        self.assertIn("(p.advice==='retry'&&!p.answer_kept?'_lost':'')", page)
+
+    def test_waiting_action_counts_an_answer_granted_by_unblock(self):
+        granted = {'repair_id': 'r', 'state_version': self.campaign.state()['state_version'],
+                   'limits': {'generations': 3, 'searches': 2}}
+        self.assertEqual(self.waiting('failure', 'Empty narration refused', generations=2, history=[granted]),
+                         {'advice': 'retry', 'reason': 'Empty narration refused', 'answers_left': 1})
+        # A grant is worth only for the state it was given on, like in the recovery budget.
+        granted['state_version'] -= 1
+        self.assertEqual(self.waiting('failure', 'Empty narration refused', generations=2, history=[granted])['advice'],
+                         'unblock')
 
     def test_turn_post_is_guarded(self):
         with mock.patch.object(Turns, 'command') as command:

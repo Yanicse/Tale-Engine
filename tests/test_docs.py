@@ -91,9 +91,12 @@ class DocsTest(unittest.TestCase):
                 self.assertNotIn(phrase, text(root / name), name)
 
     def test_the_documented_defaults_match_the_code(self):
-        self.assertTrue(130 <= len(ui_text.EN) <= 150, 'docs say about 140 page texts')
-        self.assertIn('about 140 keys', text(DOCS / 'prompts-and-languages.md'))
-        from novel_engine.narration_codex import DEFAULT_NARRATIVE_TIMEOUT
+        self.assertTrue(165 <= len(ui_text.EN) <= 185, 'docs say about 175 page texts')
+        self.assertIn('about 175 keys', text(DOCS / 'prompts-and-languages.md'))
+        from novel_engine.engines import DEFAULT_CODEX_MODEL
+        from novel_engine.narration_codex import DEFAULT_NARRATIVE_TIMEOUT, CodexNarrator
+        self.assertIn(f'`{DEFAULT_CODEX_MODEL}` for `codex`', text(DOCS / 'engines.md'))
+        self.assertEqual(CodexNarrator(executable='codex').model, DEFAULT_CODEX_MODEL)
         self.assertEqual(DEFAULT_NARRATIVE_TIMEOUT, 240)
         self.assertIn('240 seconds', text(DOCS / 'engines.md'))
         self.assertIn('12000', text(DOCS / 'canon.md'))

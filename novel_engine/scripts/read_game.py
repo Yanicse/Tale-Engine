@@ -6,15 +6,18 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 PKG_PARENT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PKG_PARENT))
 from novel_engine.contracts import ROOT
-from novel_engine.engines import ENGINES, available, default_engine
-from novel_engine.reader import BadParameter, Reader
+from novel_engine.campaign import Campaign
+from novel_engine.engines import ENGINES, available, default_engine, read_engine_preference
+from novel_engine.reader import BadParameter, Reader, public_reason
 from novel_engine.resume import ActiveCampaignError, read_selection
+from novel_engine.undo import undo
 
 PAGE = PKG_PARENT / 'novel_engine/reader_page.html'
 RESOURCES = PKG_PARENT / 'novel_engine/resources'
@@ -24,11 +27,11 @@ ENGINE = PKG_PARENT / 'novel_engine/scripts/play_narrative.py'
 MODES = {'new': [], 'resume': ['--resume'], 'retry': ['--resume', '--retry'], 'reevaluate': ['--reevaluate']}
 
 
-def engine_choices():
+def engine_choices(preference=None):
     """Engines the page may offer: all of them, with those that can run on this machine marked."""
     ready = available()
     return {'engines': [{'id': name, 'available': name in ready} for name in ENGINES],
-            'default_engine': default_engine()}
+            'default_engine': default_engine(preference), 'engine_preference': preference}
 
 
 class Turns:
@@ -53,6 +56,7 @@ class Turns:
             if self.state['in_progress']:
                 return False
             self.state = {'in_progress': True, 'result': None, 'error': None}
+            self.started = time.monotonic()
         threading.Thread(target=self._execute, args=(self.command(text.strip(), engine, mode),), daemon=True).start()
         return True
 
@@ -71,16 +75,29 @@ class Turns:
             error = type(exc).__name__ + ': ' + str(exc)
         if isinstance(result, dict):
             result = {k: result.get(k) for k in ('status', 'reason') if k in result}
+            if isinstance(result.get('reason'), str):
+                result['reason'] = public_reason(result['reason'])
         with self.lock:
             self.state = {'in_progress': False, 'result': result, 'error': error}
 
+    def undo(self):
+        """Take back the last action, never while a turn runs; its text goes back to the input field."""
+        with self.lock:
+            if self.state['in_progress']:
+                return None
+            report = undo(Campaign(self.campaign), apply=True)
+            self.state = {'in_progress': False, 'result': None, 'error': None}
+        return {'status': report['status'], 'text': report.get('action', '')}
+
     def read(self):
         with self.lock:
-            return dict(self.state)
+            waited = {'seconds': int(time.monotonic() - self.started)} if self.state['in_progress'] else {}
+            return {**self.state, **waited}
 
 
 def make_handler(reader, port, turns):
     allowed = {f'127.0.0.1:{port}', f'localhost:{port}'}
+    preference_path = reader.path.parent / 'novel_engine.json'
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'TaleEngineReader'
@@ -124,8 +141,9 @@ def make_handler(reader, port, turns):
                     return self.resource(url.path)
                 routes = {
                     '/api/state': lambda: reader.state(),
-                    '/api/config': lambda: {**reader.config(), **engine_choices()},
-                    '/api/story': lambda: reader.story(query.get('before'), query.get('n', 20)),
+                    '/api/config': lambda: {**reader.config(), **engine_choices(read_engine_preference(preference_path))},
+                    '/api/story': lambda: reader.story(query.get('before'), query.get('n', 20), query.get('after')),
+                    '/api/days': lambda: reader.days(),
                     '/api/search': lambda: reader.search(query.get('q', '')),
                     '/api/possessions': lambda: reader.possessions(),
                     '/api/npc': lambda: reader.npc(),
@@ -155,8 +173,8 @@ def make_handler(reader, port, turns):
             self.end_headers()
 
         def do_POST(self):
-            # Only POST is accepted: launch a turn. Local host, local origin and JSON required (no form from another site).
-            if self.path != '/api/turn':
+            # Only two POSTs are accepted: launch a turn, take the last one back. Local host, local origin and JSON required (no form from another site).
+            if self.path not in ('/api/turn', '/api/undo'):
                 return self._refuse()
             try:  # The body is read first, to answer cleanly even to refused requests.
                 size = int(self.headers.get('Content-Length', '0'))
@@ -168,6 +186,14 @@ def make_handler(reader, port, turns):
                 return self._json({'error': 'Host refused.'}, 403)
             if not self.headers.get('Content-Type', '').startswith('application/json'):
                 return self._json({'error': 'JSON required.'}, 415)
+            if self.path == '/api/undo':
+                try:
+                    report = turns.undo()
+                except Exception as exc:
+                    return self._json({'error': public_reason(str(exc))}, 500)
+                if report is None:
+                    return self._json({'error': 'A turn is already running.'}, 409)
+                return self._json(report)
             try:
                 if not raw:
                     raise ValueError('Invalid size.')
@@ -181,7 +207,9 @@ def make_handler(reader, port, turns):
                 if not isinstance(text, str):
                     raise ValueError('Invalid text.')
                 engine = body.get('engine')
-                if not turns.cast(text, default_engine() if engine in (None, '') else engine, body.get('mode', 'new')):
+                if engine in (None, ''):
+                    engine = default_engine(read_engine_preference(preference_path))
+                if not turns.cast(text, engine, body.get('mode', 'new')):
                     return self._json({'error': 'A turn is already running.'}, 409)
                 return self._json({'in_progress': True}, 202)
             except (ValueError, UnicodeDecodeError) as exc:
