@@ -98,6 +98,40 @@ class BoundedRecoveryTests(Fixture):
         self.assertEqual(result['status'], 'technical_stop')
         self.assertEqual(result['recovery_budget']['generations'], 2)
 
+    def refuse(self, times):
+        """The engine refuses the first answers at application: an event out of order."""
+        def wrong(packet, answer):
+            self.packets = [*getattr(self, 'packets', []), packet]
+            if self.n.calls <= times:
+                return {**answer, 'narration': 'You pay three silver coins.'}
+            return answer
+        self.n.transform = wrong
+        with self.c.transaction() as con:
+            config = json.loads(con.execute('SELECT config FROM campaign').fetchone()[0])
+            config['possession_rules'] = {'version': 1, 'currencies': {
+                'player_silver': {'owner_id': 'player', 'label': 'Silver coins'}}}
+            state = self.c._state(con)
+            state['resources']['player_silver'] = 22
+            con.execute('UPDATE campaign SET state=?,config=?', (json.dumps(state), json.dumps(config)))
+
+    def test_an_answer_refused_by_the_engine_is_corrected_once_with_its_reason(self):
+        self.refuse(times=1)
+        self.policy()
+        loop = NarrativeLoop(self.c, self.n)
+        result = loop.run_turn('Hello')
+        self.assertEqual(result['status'], 'recorded', result)
+        self.assertEqual((self.n.calls, loop.last_metrics['automatic_recoveries']), (2, 1))
+        self.assertIn('without a monetary operation', self.packets[1]['turn_correction']['rejection_reason'])
+
+    def test_a_second_refusal_stops_and_without_the_policy_the_first_one_does(self):
+        self.refuse(times=9)
+        self.assertEqual(NarrativeLoop(self.c, self.n).run_turn('Hello')['status'], 'rejected')
+        self.assertEqual(self.n.calls, 1)
+        self.policy()
+        result = NarrativeLoop(self.c, self.n).run_turn(reevaluate=True)
+        self.assertEqual((result['status'], result['diagnostic_code']), ('technical_stop', 'refusal_engine'))
+        self.assertEqual(self.n.calls, 2)
+
     def test_a_planning_call_before_the_narration_survives_the_retry(self):
         self.policy()
         with self.c.transaction() as con:

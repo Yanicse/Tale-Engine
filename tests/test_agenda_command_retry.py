@@ -49,6 +49,9 @@ class AgendaRetryTests(unittest.TestCase):
             correction = packet['agenda_command_correction']
             self.assertEqual(correction['commands_to_fix'], [{'index': 0, 'entry_id': self.entry['entry_id']}])
             self.assertEqual(correction['instruction'], METADATA_CORRECTION)
+            retry = packet['turn_correction']
+            self.assertIn('metadata', retry['rejection_reason'])
+            self.assertEqual(retry['refused_response']['narration'], 'Rejected text.')
             return response
         self.n.transform = verify
         result = self.loop.run_turn(resume=True, retry=True)

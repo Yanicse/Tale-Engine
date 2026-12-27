@@ -78,7 +78,7 @@ def packet_references(packet):
             for item in value:visit(item)
         elif isinstance(value,dict):
             for key,item in value.items():
-                if key in ('allowed_references','memory_references'):continue
+                if key in ('allowed_references','memory_references','turn_correction'):continue
                 if key in ('reference','current_action_reference') and isinstance(item,str):references.add(item)
                 elif key=='references' and isinstance(item,list):references.update(item)
                 else:visit(item)
@@ -155,7 +155,7 @@ class NarrativeLoop:
             self.document_signature=signature
         return self.documents
 
-    def build_prompt(self, prepared, compact=True):
+    def build_prompt(self, prepared, compact=True, correction=None):
         packet, state, facts, history = self._prompt_packet(prepared, compact)
         self._prompt_references(prepared, packet, state, facts, history)
         instructions = self._full_instructions(prepared)
@@ -190,6 +190,8 @@ class NarrativeLoop:
         serialize = targeted_context.serialize if targeted else check_json
         if targeted:
             documents = targeted_context.deduplicate_documents(documents, instructions)
+        if correction:
+            packet['turn_correction'] = deepcopy(correction)
         return self._compose_prompt(instructions, documents, packet, compact, serialize, targeted)
 
     def _prompt_packet(self, prepared, compact):
@@ -212,6 +214,10 @@ class NarrativeLoop:
         packet = {'current_state':state,'player_input':context['player_action'],
                   'recent_exchanges':history,'extra_facts':facts,
                   'unknowns':list(context['unknowns']),'campaign_rules':prepared['campaign_rules']}
+        from .narration_codex import ellipsis_requested
+        if ellipsis_requested(packet['player_input']):
+            packet['time_jump'] = ('The player requests a time jump. Play the stated activity, handle crossed '
+                                   'deadlines at their dates, and stop at any interruption requiring a choice.')
         from .possessions import packet as possessions_packet
         packet['possessions'] = possessions_packet(state, {'possession_rules': prepared['campaign_rules'].get('possession_rules', {})}, 'narrator')
         with self.campaign.transaction() as con:
@@ -332,7 +338,12 @@ class NarrativeLoop:
             return instructions+('PREPARATION DOCUMENTS\n')+serialize(documents)+'\nCURRENT TURN\n'+serialize(packet)
         prompt=compose()
         if compact and len(prompt.encode('utf-8'))>self.context_budget_bytes:
+            if packet.get('turn_correction', {}).pop('refused_response', None) is not None:
+                omitted_blocks.append('refused_response')
+                packet['omitted_blocks'] = omitted_blocks
+                prompt = compose()
             for key in ('world_planning','files','npc_sheets','place_reminders','omitted_entities_index'):
+                if len(prompt.encode('utf-8'))<=self.context_budget_bytes:break
                 if key in packet:
                     omitted_blocks.append(key)
                     packet.pop(key)
@@ -387,10 +398,15 @@ class NarrativeLoop:
                 old=None
             if proposal is not None and old and old['proposal']:
                 proposal={**json.loads(old['proposal']),**proposal}
-            if proposal is not None and any(key in proposal for key in ('received','proposal')):
-                proposal={**proposal,'receipt_runtime':proposal.get('receipt_runtime',{
+            if (proposal is not None and 'receipt_runtime' not in proposal
+                    and any(key in proposal for key in ('received','proposal'))):
+                runtime = {
                     'recovery_policy':'bounded_v1' if getattr(self,'_automatic',False) else 'history',
-                    'creation_format':proposal.get('prepared',{}).get('campaign_rules',{}).get('creation_format')})}
+                    'creation_format':proposal.get('prepared',{}).get('campaign_rules',{}).get('creation_format')}
+                if status == 'receipt' and self.last_metrics.get('model_calls', 0) > self.last_metrics.get('planner', {}).get('model_calls', 0):
+                    metrics = getattr(self.narrator, 'last_metrics', {})
+                    runtime.update({key: metrics[key] for key in ('model', 'effort') if key in metrics})
+                proposal = {**proposal, 'receipt_runtime': runtime}
             stored=check_json(proposal) if proposal is not None else None
             if stored is not None and archives.enabled(con):
                 if status in archives.TERMINAL_STATUSES:
@@ -409,6 +425,42 @@ class NarrativeLoop:
             self._attempts(con)
             row = con.execute('SELECT * FROM narrative_attempts WHERE request_id=?',(request_id,)).fetchone()
             return {**dict(row),'proposal':archives.restore(con,request_id,row['proposal'])} if row else None
+
+    def _turn_correction(self, prepared, attempt, retry):
+        """Send the previous refusal as editing context, with no authority as a source."""
+        reason = None
+        if retry and attempt and attempt['status'] == 'failure':
+            reason = attempt['reason']
+        if not reason:
+            pending = prepared['resume']['session']['pending_action']
+            previous_ids = pending.get('previous_request_ids', [])
+            if previous_ids:
+                previous = self.campaign.result(previous_ids[-1])
+                if previous and previous['status'] == 'rejected':
+                    reason = previous['reason']
+                    attempt = self._previous_attempt(previous_ids[-1])
+        if not reason or not attempt or not attempt['proposal']:
+            return None
+        stored = json.loads(attempt['proposal'])
+        template = stored.get('prepared', {}).get('model_proposal') or {}
+        if (stored.get('expected_versions') != prepared['state']['versions']
+                or template.get('expected_state_version') != prepared['state']['state_version']):
+            return None
+        try:
+            response = json.loads(stored.get('received', 'null'))
+            if isinstance(response, str):
+                response = json.loads(response)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(response, dict) or not isinstance(response.get('events'), list):
+            return None
+        return {'rejection_reason': reason,
+                'instruction': ('Correct the event or field identified by the engine and any directly affected links. '
+                                'If the refused response is attached, preserve the rest when it agrees with the current '
+                                'action and state. Return the complete corrected response in the normal schema. The refused '
+                                'response was never applied and supplies no authorized references. Use the references from '
+                                'the current turn.'),
+                'refused_response': response}
 
     def _received_response(self, request_id, response, prompt):
         # Escaped ASCII: keep even a malformed output.
@@ -662,7 +714,16 @@ class NarrativeLoop:
                             continue
                         result=stopped(self.campaign,rid,'sources_or_budget',self.last_metrics,'search')
                     elif result['status']=='rejected':
-                        transition(self.campaign,result['request_id'],'application','refusal_engine',False)
+                        from .recovery import RecoveryBudget
+                        with self.campaign.transaction() as con:
+                            remaining=not RecoveryBudget(con,result['request_id']).generation_exhausted()
+                        # The answer was complete but the engine refused it: the narrator gets the reason once.
+                        again=remaining and recoveries<1
+                        transition(self.campaign,result['request_id'],'application','refusal_engine',again)
+                        if again:
+                            recoveries+=1
+                            text,resume,reevaluate,retry=None,False,True,False
+                            continue
                         result=stopped(self.campaign,result['request_id'],'refusal_engine',self.last_metrics,'application')
                 self.last_metrics.update(model_calls=calls, narrative_calls=calls-planning_calls,
                     planning_calls=planning_calls, automatic_recoveries=recoveries,
@@ -773,8 +834,9 @@ class NarrativeLoop:
                 response_received=False
                 generation_attempted=False
                 try:
+                    correction = self._turn_correction(prepared, attempt, retry) if received is None else None
                     prompt = (received_prompt or '\nCURRENT TURN\n'+check_json(received_packet)
-                              if received_packet is not None else self.build_prompt(prepared))
+                              if received_packet is not None else self.build_prompt(prepared, correction=correction))
                     self.last_metrics['prompt_bytes'] = len(prompt.encode('utf-8'))
                     if prepared.get('documentary_canon') is not None:
                         self.last_metrics['canon_selection']=prepared['documentary_canon']['search']
@@ -867,6 +929,7 @@ class NarrativeLoop:
             self._save_attempt(request_id,result['status'],{'proposal':proposal,'memory_updates':self._memory_updates,
                                                          'creation_updates':getattr(self,'_creation_updates',[]),
                                                          'location_reminders':getattr(self,'_location_reminders',[]),
-                                                         'agenda_changes':self._agenda_changes,'expected_versions':expected_versions})
+                                                         'agenda_changes':self._agenda_changes,'expected_versions':expected_versions},
+                               reason=result['reason'] if result['status']=='rejected' else '')
             # Only the text returned by the transaction can be displayed.
             return {key:value for key,value in result.items() if key!='applied_events'}

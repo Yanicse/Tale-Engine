@@ -25,6 +25,8 @@ Instruction texts and rules changed in this release (the narrator, common, posse
 - The narrator's agenda clock carries `turns_without_time`, the number of latest turns that left the clock still, and the transport prompt asks for a final event at the stopping time whenever the story advances.
 - `quiet_news` in `novel.json` schedules recurring news during quiet stretches of the story: one private agenda entry every `interval_minutes` of fictional time, which the narrator must show reaching the player character; every `urgent_every`-th one interrupts and asks for a choice, and a fight resets the pending entry. The pack may add its own `instruction`. Without the key nothing is scheduled.
 - `novel configure --quiet-news on|off` switches the quiet news of an existing campaign: `on` takes the policy from `quiet_news` in the pack, `off` removes it and cancels the pending entry. Like the other switches it previews first and backs the save up before `--apply`.
+- With the bounded recovery on, an answer the engine refuses to record is corrected once automatically, like an answer refused by the validation.
+- A new attempt after a refusal sends the narrator the reason and, when it fits the context budget, the refused answer to correct (`turn_correction`), as editing context that authorizes no reference.
 - An exchange requested by its exact reference comes back with the changes and asset operations recorded in its events, and the prompt tells the narrator how to go on when the archives hold no figure.
 
 ### Changed
@@ -54,6 +56,7 @@ Instruction texts and rules changed in this release (the narrator, common, posse
 - An agenda step that does not interrupt and falls due in the last five minutes of a turn stays due for the next one instead of refusing the turn, and it is on time anywhere in its minute. An update that cites a more private source than its already recorded audience loses the citation instead of refusing the turn. Two updates of the same entry in one answer keep the first.
 - Mechanical operations all dated before the turn (a miscounted absolute time) restart at the beginning of their event with the same spacing, except death prevention and resurrection. The player's action becomes a cause of the event when one of its operations cites it.
 - Time, attention, visits and composure are no longer read as expenses ("You spend the next four hours", "You pay attention", "You collect yourself"), and goods described in one event may be recorded by another event of the same turn.
+- An action that asks for a time jump is announced to the narrator (`time_jump`), and Codex answers it, like a routine step, with the `medium` reasoning effort when the configured effort is `low`.
 - The default Codex model is `gpt-6.2-sol`.
 
 ### Fixed

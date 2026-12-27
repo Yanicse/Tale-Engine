@@ -17,7 +17,7 @@ from novel_engine.adapters import ModelUnavailable
 from novel_engine.campaign import Campaign
 from novel_engine.demo import initial_state,configuration,action
 from novel_engine.narrative import NarrativeLoop,narrative_lock,select_facts
-from novel_engine.narration_codex import CodexNarrator,find_codex,response_schema
+from novel_engine.narration_codex import CodexNarrator,ellipsis_requested,find_codex,response_schema
 from novel_engine.scripts.verify_game_kit import validate,check_schema
 from novel_engine.scripts.play_narrative import main
 
@@ -160,6 +160,10 @@ class NarrativeTests(unittest.TestCase):
             packet=json.loads(prompt.split('\nCURRENT TURN\n')[1])
             self.assertEqual(packet['player_input'],'I work.')
             self.assertEqual(packet['reevaluation']['rejection_reason'],'Condition not met')
+            correction = packet['turn_correction']
+            self.assertEqual(correction['rejection_reason'], 'Condition not met')
+            self.assertEqual(correction['refused_response']['events'][0]['description'], 'Update.')
+            self.assertIn('supplies no authorized references', correction['instruction'])
             return generate(prompt)
         with patch.object(self.narrator,'generate',side_effect=corrected):
             result=self.loop.run_turn(reevaluate=True)
@@ -332,6 +336,44 @@ class NarrativeTests(unittest.TestCase):
         for feature in ('fast_mode','ultrafast_mode'):
             self.assertEqual(command[command.index(feature)-1],'--disable')
         with self.assertRaises(TypeError):CodexNarrator(fast=True,executable='codex.exe')
+
+    def test_time_jump_detection_uses_the_current_action(self):
+        for text in ('I clear the road for the next 4 hours.', 'I skip two days.',
+                       'I wait until the next morning.', 'Fast-forward to the ceremony.',
+                       'Je continue pendant trois heures.'):
+            with self.subTest(text=text):
+                self.assertTrue(ellipsis_requested(text))
+        for text in ('I wait twenty minutes.', 'I train for one hour.',
+                       'I tell the guard "I trained for four hours".', 'I open the door.'):
+            with self.subTest(text=text):
+                self.assertFalse(ellipsis_requested(text))
+
+    def test_codex_raises_effort_for_one_turn_and_keeps_the_configured_default(self):
+        adapter = CodexNarrator(executable='codex.exe')
+        response = {'narration': 'Time passes.', 'events': [], 'blocking_questions': [],
+                    'narrative_schema_version': '1.2', 'memory_request': None, 'memory_updates': [],
+                    'agenda_updates': [], 'continuation': None, 'roll_checks': []}
+
+        def local_call(prompt, schema, folder, base):
+            command, _, _ = adapter.invocation(prompt, schema, folder, base)
+            self.assertIn(f'model_reasoning_effort="{adapter.last_metrics["effort"]}"', command)
+            return json.dumps(response)
+
+        loop = NarrativeLoop(self.c, adapter)
+        with patch.object(adapter, 'call', side_effect=local_call):
+            result = loop.run_turn('I train for four hours.')
+            self.assertEqual(result['status'], 'recorded')
+            self.assertEqual(loop.last_metrics['effort'], 'medium')
+            self.assertEqual(adapter.effort, 'low')
+            result = loop.run_turn('I say hello.')
+            self.assertEqual(result['status'], 'recorded')
+            self.assertEqual(loop.last_metrics['effort'], 'low')
+
+        with patch.object(adapter, 'call', side_effect=ModelUnavailable('Simulated interruption')):
+            with self.assertRaisesRegex(ModelUnavailable, 'Simulated interruption'):
+                loop.run_turn('I skip two days.')
+            self.assertEqual(adapter.last_metrics['effort'], 'medium')
+            self.assertEqual(adapter.effort, 'low')
 
     def test_codex_found_without_path_uses_latest_local_binary(self):
         root=Path(self.temp.name)/'OpenAI'/'Codex'/'bin'

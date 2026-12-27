@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -132,6 +133,27 @@ def normalize_response(response):
     return response
 
 
+def ellipsis_requested(action):
+    """Recognize a requested time jump without changing the campaign's time rules."""
+    from .planner import player_time_text
+
+    text = player_time_text(re.sub(r'"[^"]*"|\u201c[^\u201d]*\u201d|\u00ab[^\u00bb]*\u00bb', '', action))
+    hours = (r'(?:[2-9]|[1-9]\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|'
+             r'twenty-four|several|many|a few|deux|trois|quatre|cinq|quelques|plusieurs)')
+    days = (r'(?:[1-9]\d*|a|an|one|two|three|four|five|six|seven|eight|nine|ten|several|a few|'
+            r'couple of|un|une|deux|trois|quatre|cinq|quelques|plusieurs)')
+    return bool(re.search(
+        r'\b(?:skip ahead|skip to|time[ -]?skip|fast[ -]?forward|advance time|ellipse temporelle)\b'
+        r'|^\s*(?:ellipsis|ellipse|montage)\s*(?=[:,.!?]|$)'
+        r'|\b(?:for|over|during|after|spend|skip|pendant|durant|sur|passe|saute)'
+        r'(?: the next| another| les prochaines?)?\s+'
+        rf'(?:{hours}\s*(?:h|hours?|heures?)|{days}\s+(?:days?|weeks?|months?|years?|jours?|semaines?|mois|ans?))\b'
+        rf'|^\s*(?:{hours}\s+hours?|{days}\s+(?:days?|weeks?|months?))\s+later\b'
+        r'|\b(?:wait|continue|train|work|rest|sleep|skip|advance)\b[^.!?]{0,60}\buntil\s+'
+        r'(?:tomorrow|dawn|sunrise|sunset|the next\s+(?:morning|day|event|interruption)|something|anything)\b',
+        text))
+
+
 class CodexNarrator:
     provider = 'Codex'
 
@@ -177,6 +199,17 @@ class CodexNarrator:
         validate(schema,normalize_response(response))
 
     def generate(self, prompt):
+        configured_effort = self.effort
+        if self.provider == 'Codex' and configured_effort == 'low' and '\nCURRENT TURN\n' in prompt:
+            packet = json.loads(prompt.rsplit('\nCURRENT TURN\n', 1)[1])
+            if packet.get('routine') or ellipsis_requested(packet.get('player_input', '')):
+                self.effort = 'medium'
+        try:
+            return self._generate(prompt)
+        finally:
+            self.effort = configured_effort
+
+    def _generate(self, prompt):
         base = ROOT/'.tmp-narration'
         base.mkdir(exist_ok=True)
         started = time.monotonic()
