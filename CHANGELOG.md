@@ -48,6 +48,7 @@ Instruction texts and rules changed in this release (the narrator, common, posse
 - The agenda refusals for a crossed deadline and for an open agreement name the entry and the expected minute and second. The agenda, structure and possessions prompts explain how to settle an agreement, where player knowledge and intentions are written, and what to do with recovered goods that were never registered.
 - The reading page gives speech that follows narration in the same paragraph its own dialogue paragraph, also in the Scene tab, and hides the day/night filter of the abilities when no ability belongs to a phase.
 - The fictional clock of the reading page sits above the input box, with a smaller dial, and its date stays visible on a narrow screen.
+- The default Codex model is `gpt-6.2-sol`.
 
 ### Fixed
 

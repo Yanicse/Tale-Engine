@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 ENGINES = ('codex', 'claude', 'api', 'manual')
-DEFAULT_CODEX_MODEL = 'gpt-6.1-sol'
+DEFAULT_CODEX_MODEL = 'gpt-6.2-sol'
 
 
 def available():

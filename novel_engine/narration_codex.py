@@ -135,7 +135,7 @@ def normalize_response(response):
 class CodexNarrator:
     provider = 'Codex'
 
-    def __init__(self, model='gpt-6.1-sol', effort='low', timeout=DEFAULT_NARRATIVE_TIMEOUT, executable=None):
+    def __init__(self, model='gpt-6.2-sol', effort='low', timeout=DEFAULT_NARRATIVE_TIMEOUT, executable=None):
         if effort not in ('low','medium','high','xhigh','max') or not 1 <= timeout <= 600:
             raise ValueError('Invalid narrative effort or timeout')
         self.model, self.effort, self.timeout = model, effort, timeout

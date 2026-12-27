@@ -14,7 +14,7 @@ and for building the canon (`novel canon build`). The same engine serves the nar
 (`campaigns/<slug>/novel_engine.json`, written when you pick one in a terminal) if it still works, else the first
 available of `claude`, `codex`, `api`, `manual`. The reading page lists all four and disables the unavailable ones.
 
-Default models: `claude-sonnet-5-5` for `claude` and `api`, `gpt-6.1-sol` for `codex`; change them with `--model`.
+Default models: `claude-sonnet-5-5` for `claude` and `api`, `gpt-6.2-sol` for `codex`; change them with `--model`.
 `--effort` and `--delay` (default 240 seconds) set the reasoning effort and the time allowed per generation; the
 planner has its own `--planner-effort` and `--planner-delay`.
 

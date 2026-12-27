@@ -53,7 +53,7 @@ def main(argv=None):
     parser.add_argument('--retry',action='store_true',help='Allow a new model call after a failure or an interruption (with --resume)')
     parser.add_argument('--result',help='Show a recorded result again, with no model call')
     parser.add_argument('--engine',choices=ENGINES,help='Engine of the narrator and the planner; asked when the game starts in a terminal, else the saved choice or the first engine available (manual needs no account)')
-    parser.add_argument('--model',help='Model name (default: gpt-6.1-sol for Codex, claude-sonnet-5-5 for Claude and the API)')
+    parser.add_argument('--model',help='Model name (default: gpt-6.2-sol for Codex, claude-sonnet-5-5 for Claude and the API)')
     parser.add_argument('--effort',choices=('low','medium','high','xhigh','max'),default='low',help='Reasoning effort of the narrator')
     parser.add_argument('--delay',type=int,default=DEFAULT_NARRATIVE_TIMEOUT,help='Maximum time per generation, in seconds')
     parser.add_argument('--words',type=int,default=180,help='Target length of ordinary narrations, in words')
