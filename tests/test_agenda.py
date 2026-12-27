@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from novel_engine.adapters import ModelUnavailable
-from novel_engine.agenda import Agenda, date, PACKET_LIMIT
+from novel_engine.agenda import Agenda, date, JUST_REACHED_MINUTES, PACKET_LIMIT
 from novel_engine.campaign import Campaign
 from novel_engine.demo import initial_state, configuration
 from novel_engine.narration_codex import normalize_response, response_schema
@@ -199,7 +199,7 @@ class AgendaTests(unittest.TestCase):
             agenda.validate(proposal,[],None,[],set(),state,agenda.packet(state))
 
     def test_mechanical_operation_cannot_stretch_the_turn_over_a_deadline(self):
-        self.put(self.entry(after=60,secret=True,kind='risk'))
+        self.put(self.entry(after=50,secret=True,kind='risk'))
         with self.assertRaisesRegex(ValueError,'Forgotten deadline: courier .*from minute '+str(self.now+10)):
             self.mechanical_check(self.now+65)
         self.mechanical_check(self.now+5)
@@ -255,12 +255,57 @@ class AgendaTests(unittest.TestCase):
             for identifier in ('npc_step4:mira','npc_step:aldric'):
                 self.assertEqual(Agenda(con).get(identifier)['revision'],0)
 
-    def test_quiet_step_due_where_the_turn_stops_at_the_arcs_review_stays_due(self):
-        self.put(self.entry(after=10,secret=True,kind='project'))
-        with self.assertRaisesRegex(ValueError,'Forgotten deadline'):
-            self.mechanical_check(self.now+5)
-        with patch('novel_engine.arcs.ArcRegistry.horizon',return_value=self.now+10):
-            self.mechanical_check(self.now+5)
+    def test_quiet_entry_reached_in_the_last_minutes_of_a_turn_stays_due(self):
+        for identifier in ('courier','accord:lodging'):
+            self.put(self.entry(identifier,after=60))
+        result,_,_=self.run_response(self.response([self.event(self.now+60+JUST_REACHED_MINUTES)]))
+        self.assertEqual(result['status'],'recorded')
+        with self.c.transaction() as con:
+            for identifier in ('courier','accord:lodging'):
+                late=Agenda(con).get(identifier)
+                self.assertEqual((late['status'],late['revision'],late['due_minute']),('planned',0,self.now+60))
+
+    def test_a_longer_jump_an_interruption_or_the_chronicle_is_still_refused(self):
+        for entry,after in ((self.entry(after=60),61+JUST_REACHED_MINUTES),(self.entry(after=60,interrupt=True),60),
+                            (self.entry('chronicle:sign',after=60,secret=True),60)):
+            with self.subTest(entry=entry['entry_id'],interrupt=entry['interrupt'],after=after),self.c.transaction() as con:
+                con.execute('DELETE FROM world_agenda');con.execute('DELETE FROM agenda_history')
+                agenda=Agenda(con);agenda._put(entry,'test',self.now);state=self.c._state(con)
+                proposal={'request_id':'test','blocking_questions':[],
+                          'events':[{**self.event(self.now+after),'event_id':'test:jump','changes':[]}]}
+                with self.assertRaisesRegex(ValueError,'Forgotten deadline'):
+                    agenda.validate(proposal,[],None,[],{self.reference},state,agenda.packet(state))
+
+    def test_an_entry_updated_twice_keeps_the_update_made_at_its_date(self):
+        entry=self.put(self.entry())
+        events=[self.event(entry['due_minute'],'agenda:courier'),self.event(self.now+300,'agenda:courier')]
+        updates=[self.resolved(entry,status='postponed',delay=self.now+400),self.resolved(entry,index=1,status='finished')]
+        result,loop,_=self.run_response(self.response(events,updates))
+        self.assertEqual(result['status'],'recorded')
+        self.assertEqual(loop.last_metrics['agenda_repeated_corrections'],[{'entry_id':'courier','status_removed':'finished'}])
+        with self.c.transaction() as con:
+            self.assertEqual(Agenda(con).get('courier')['due_minute'],self.now+400)
+
+    def test_a_more_private_source_cited_at_closure_is_dropped_and_the_audience_kept(self):
+        entry={**self.entry(),'audience':['narrator','player','npc:mira'],'revision':0}
+        with self.c.transaction() as con:
+            con.execute('INSERT INTO events VALUES (?,?,?)',('secret:source',0,json.dumps({'audience':['narrator']})))
+            agenda=Agenda(con);agenda._put({k:v for k,v in entry.items() if k!='revision'},'test',self.now)
+            update={**self.resolved(entry),'references':['agenda:courier','secret:source']}
+            outcome={'event_id':'test:closure','audience':['narrator','player','npc:mira']}
+            fixed,corrections=agenda.normalize_audiences({'events':[outcome]},[update],commands=True)
+            self.assertEqual(fixed[0]['references'],['agenda:courier'])
+            self.assertEqual(fixed[0]['audience'],entry['audience'])
+            self.assertEqual(corrections,[{'entry_id':'courier','references_removed':['secret:source']}])
+            # An outcome wider than the entry itself would disclose it: still refused.
+            outcome['audience'].append('npc:aldric')
+            with self.assertRaisesRegex(ValueError,'contradicts the resolution event'):
+                agenda.normalize_audiences({'events':[outcome]},[update],commands=True)
+
+    def test_an_npc_may_attend_the_outcome_of_an_entry_the_player_already_knows(self):
+        entry=self.put(self.entry())
+        event=self.event(entry['due_minute'],'agenda:courier');event['audience'].append('npc:mira')
+        self.assertEqual(self.run_response(self.response([event],[self.resolved(entry)]))[0]['status'],'recorded')
 
     def test_quiet_step_due_on_the_minute_the_turn_starts_stays_due(self):
         self.put(self.entry(after=0,secret=True,kind='project'))
@@ -320,7 +365,7 @@ class AgendaTests(unittest.TestCase):
         with self.assertRaisesRegex(ModelUnavailable,'at its date'):
             self.run_response(self.response([self.event(self.now+300,'agenda:courier')],[self.resolved(entry)]))
 
-    def test_crossed_deadline_requires_second_zero_even_in_the_correct_minute(self):
+    def test_crossed_deadline_is_on_time_anywhere_in_its_minute_unless_it_interrupts(self):
         entry = self.put(self.entry(after=1))
         outcome = {**self.event(entry['due_minute'], 'agenda:courier'),
                    'event_id': 'test:outcome', 'world_second': 15, 'changes': []}
@@ -329,10 +374,10 @@ class AgendaTests(unittest.TestCase):
             agenda = Agenda(con)
             state = {**self.c._state(con), 'world_second': 45}
             args = ([self.resolved(entry)], None, [], {self.reference}, state, agenda.packet(state))
-            with self.assertRaisesRegex(ValueError, r'Entry: courier\. Expected minute 1081, second 0.*second 15'):
-                agenda.validate(proposal, *args)
-            outcome['world_second'] = 0
             agenda.validate(proposal, *args)
+            outcome['world_minute'] += 1
+            with self.assertRaisesRegex(ValueError, r'Entry: courier\. Expected minute 1081, second 0.*minute 1082, second 15'):
+                agenda.validate(proposal, *args)
 
     def test_new_future_project_can_reference_its_creation_event(self):
         entry=self.entry(kind='project',interrupt=True)
@@ -661,9 +706,37 @@ class AgendaTests(unittest.TestCase):
         entry=self.put(self.entry())
         update=self.resolved(entry,status='postponed',delay=self.now+300)
         update['references']=['agenda:hidden']
-        with self.assertRaisesRegex(ModelUnavailable,'contradicts the resolution event'):
-            self.run_response(self.response([self.event(entry['due_minute'],'agenda:courier')],[update]))
-        self.assertEqual(self.c.state(),self.state)
+        result,loop,_=self.run_response(self.response([self.event(entry['due_minute'],'agenda:courier')],[update]))
+        # The outcome the player saw stays public, and it no longer points to the secret entry.
+        self.assertEqual(result['status'],'recorded')
+        public=json.dumps(self.c.world_agenda())
+        self.assertIn('courier',public)
+        self.assertNotIn('hidden',public)
+        self.assertEqual(loop.last_metrics['agenda_audience_corrections'][0]['references_removed'],['agenda:hidden'])
+
+    def narrower_source_followup(self):
+        self.put(self.entry('talk',after=500))
+        entry=self.entry()
+        entry['references']=['agenda:talk'];entry['audience']=['narrator','player','npc:mira']
+        self.put(entry)
+        event=self.event(entry['due_minute'],'agenda:courier');event['audience']=list(entry['audience'])
+        return entry,event
+
+    def test_followup_closes_while_citing_its_own_narrower_source(self):
+        entry,event=self.narrower_source_followup()
+        result,loop,_=self.run_response(self.response([event],[self.resolved(entry,status='finished')]))
+        self.assertEqual(result['status'],'recorded')
+        self.assertEqual(loop.last_metrics['agenda_audience_corrections'],[])
+
+    def test_followup_stays_limited_by_a_new_narrower_source(self):
+        entry,event=self.narrower_source_followup()
+        self.put(self.entry('other',after=500))
+        update=self.resolved(entry,status='finished');update['references']=['agenda:talk','agenda:other']
+        result,loop,_=self.run_response(self.response([event],[update]))
+        # The witness of the entry never saw the other source: the citation goes, their knowledge does not grow.
+        self.assertEqual(result['status'],'recorded')
+        corrections=loop.last_metrics['agenda_audience_corrections']
+        self.assertEqual([c['references_removed'] for c in corrections],[['agenda:other']])
 
     def test_visibility_reduction_cannot_repair_an_interruption(self):
         self.put(self.entry('hidden',secret=True))

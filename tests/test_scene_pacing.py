@@ -231,6 +231,54 @@ class QuietNewsTests(SceneFixture):
         self.assertEqual(self.agenda(), [])
         self.assertNotIn('pacing_guidance', self.c.world_agenda('narrator'))
 
+    def news_with_private_closure(self):
+        entry=self.first_news()
+        state=self.c.state()
+        notice=event(state, 'The player receives a market bulletin.', [], minute=entry['due_minute'],
+                     causes=['agenda:'+entry['entry_id']])
+        closure=event(state, 'The scheduled news has been delivered.', [], minute=entry['due_minute'],
+                      causes=['agenda:'+entry['entry_id'],notice['event_id']], audience=['narrator'])
+        turn=proposal(state, 'You receive a market bulletin.', [notice,closure])
+        update={k:v for k,v in entry.items() if k not in ('revision','reference','date')}
+        update.update(status='finished',expected_revision=entry['revision'],outcome_event_index=1)
+        return turn,[update]
+
+    def test_private_news_closure_links_to_its_visible_notice(self):
+        turn,updates=self.news_with_private_closure()
+        original=deepcopy(turn)
+        corrections=Agenda.normalize_quiet_news_outcomes(turn,updates)
+        self.assertEqual(updates[0]['outcome_event_index'],0)
+        self.assertEqual(corrections,[{'entry_id':updates[0]['entry_id'],
+                                      'event_index_before':1,'event_index_after':0}])
+        self.assertEqual(turn,original)
+        result=self.c.apply(turn,agenda_changes={'updates':updates,'continuation':None,'roll_checks':[]})
+        self.assertEqual(result['status'],'recorded',result)
+
+    def test_news_link_requires_an_explicit_visible_notice_at_the_same_instant(self):
+        turn,updates=self.news_with_private_closure()
+        for case in ('private','unlinked','other_agenda','other_minute','other_second','ambiguous'):
+            with self.subTest(case=case):
+                changed=deepcopy(turn)
+                pending=deepcopy(updates)
+                notice,closure=changed['events']
+                if case=='private':notice['audience']=['narrator']
+                elif case=='unlinked':closure['causes'].remove(notice['event_id'])
+                elif case=='other_agenda':notice['causes']=[]
+                elif case=='other_minute':notice['world_minute']-=1
+                elif case=='other_second':closure['world_second']=1
+                else:
+                    extra=deepcopy(notice)
+                    extra['event_id']='another_notice'
+                    closure['causes'].append(extra['event_id'])
+                    changed['events'].insert(1,extra)
+                    pending[0]['outcome_event_index']=2
+                self.assertEqual(Agenda.normalize_quiet_news_outcomes(changed,pending),[])
+                self.assertEqual(pending[0]['outcome_event_index'],2 if case=='ambiguous' else 1)
+        private=deepcopy(turn)
+        private['events'][0]['audience']=['narrator']
+        result=self.c.apply(private,agenda_changes={'updates':updates,'continuation':None,'roll_checks':[]})
+        self.assertIn('not perceived',result['reason'])
+
 
 class QuietNewsOvertakenTests(unittest.TestCase):
     NEWS = QUIET_NEWS_PREFIX + '1'

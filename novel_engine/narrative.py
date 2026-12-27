@@ -506,6 +506,9 @@ class NarrativeLoop:
                     if not 0<=earlier<index:raise ValueError('Future mechanical cause.')
                     source=proposal['events'][earlier]['event_id']
                 operation['source_reference']=source
+                if source=='action:'+proposal['request_id'] and source not in event['causes']:
+                    # The player's action is a cause of the ability it triggers, even in a later event of the turn.
+                    event['causes'].append(source)
             for claim in event.get('public_consequences',[]):
                 source=claim['source_reference']
                 if source=='current_action':source='action:'+proposal['request_id']
@@ -574,6 +577,8 @@ class NarrativeLoop:
                         ref=proposal['events'][index]['event_id']
                     refs.append(ref)
                 update['references']=refs
+            agenda_updates,repeated=Agenda.normalize_repeated_updates(agenda_updates)
+            if repeated:self.last_metrics['agenda_repeated_corrections']=repeated
             agenda_allowed=allowed|{e['event_id'] for e in proposal['events']}
             agenda_updates,corrections=Agenda(con).normalize_audiences(proposal,agenda_updates, commands=command_protocol)
             self.last_metrics['agenda_audience_corrections']=corrections
@@ -594,6 +599,8 @@ class NarrativeLoop:
             self.last_metrics['agenda_followup_corrections']=followup_corrections
             chronicle_corrections=Agenda(con).normalize_chronicle_manifestations(proposal,agenda_updates)
             if chronicle_corrections:self.last_metrics['agenda_chronicle_corrections']=chronicle_corrections
+            news_corrections=Agenda(con).normalize_quiet_news_outcomes(proposal,agenda_updates)
+            if news_corrections:self.last_metrics['agenda_quiet_news_corrections']=news_corrections
             Agenda(con).validate(proposal,agenda_updates,continuation,rolls,
                                  agenda_allowed,prepared['state'],agenda_packet)
             from .scene_pacing import validate as validate_pacing

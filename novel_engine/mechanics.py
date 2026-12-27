@@ -117,10 +117,17 @@ def _absolute_clock(state,event):
         for op in fixed['mechanical_operations']:
             op['at_second']=max(op['at_second'],current)
     elif dates[-1]<current and dates[-1]<=max(end-current,0)+MAX_STRETCH_SECONDS:
-        # Offsets from the start of the turn. A stale absolute date is close to the clock, far above this bound.
+        # Offsets from the start of the turn. A stale absolute date is far above this bound.
         fixed=deepcopy(event)
         for op in fixed['mechanical_operations']:
             op['at_second']+=current
+    elif (max(end-current,0)+MAX_STRETCH_SECONDS<dates[0] and dates[-1]<current<=end
+          and not any(op['kind'] in ('prevent_death','resurrection') for op in operations)):
+        # Every date is an absolute second already gone: the narrator miscounted 60 x minute. The operations belong
+        # to this event all the same; they keep their spacing from its start and never pass its end.
+        fixed=deepcopy(event)
+        for op in fixed['mechanical_operations']:
+            op['at_second']=min(current+op['at_second']-dates[0],end)
     else:
         return event
     last=fixed['mechanical_operations'][-1]['at_second']

@@ -65,10 +65,18 @@ class AbsoluteClockTests(unittest.TestCase):
         original = event(301, 0, [op(20), op(18030)])
         self.assertIs(_absolute_clock(state, original), original)
 
-    def test_stale_absolute_date_is_not_read_as_an_offset(self):
+    def test_stale_absolute_dates_restart_with_their_event(self):
+        # The narrator miscounted 60 x minute: the operations keep their spacing and never pass the end of the event.
         state = {'world_minute': 5000, 'world_second': 0}
-        original = event(5010, 0, [op(299900)])
-        self.assertIs(_absolute_clock(state, original), original)
+        fixed = _absolute_clock(state, event(5001, 0, [op(286000), op(286030), op(287000)]))
+        self.assertEqual([o['at_second'] for o in fixed['mechanical_operations']], [300000, 300030, 300060])
+        self.assertEqual((fixed['world_minute'], fixed['world_second']), (5001, 0))
+
+    def test_stale_dates_of_a_death_effect_are_left_to_validation(self):
+        state = {'world_minute': 5000, 'world_second': 0}
+        for kind in ('prevent_death', 'resurrection'):
+            original = event(5010, 0, [op(299900, kind)])
+            self.assertIs(_absolute_clock(state, original), original)
 
     def test_date_far_after_the_event_does_not_stretch_it(self):
         state = {'world_minute': 5000, 'world_second': 0}

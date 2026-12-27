@@ -19,6 +19,8 @@ CHRONICLE_REPORTS = 2
 CHRONICLE_REPORT_DELAY = 2 * 1440
 # A scene may run this many minutes past the arcs review before it has to be cut (3 hours).
 ARC_HORIZON_TOLERANCE = 180
+# A quiet entry that came due in the last minutes of a turn was just reached, not jumped over.
+JUST_REACHED_MINUTES = 5
 
 
 def manifests(entry):
@@ -30,6 +32,10 @@ def opening_minute(config):
     """Local minute of the day at which the campaign opens, when its pack gives one."""
     value = (config.get('reader') or {}).get('opening_minute_of_day')
     return value if type(value) is int and 0 <= value < 1440 else None
+
+
+# Place of a reminder whose agreement names none; the reading page leaves it out.
+DEFAULT_PLACE = 'place of the agreement'
 
 
 def date(minute, opening=None):
@@ -123,7 +129,7 @@ class Agenda:
                 continue
             entry={'entry_id':identifier,'expected_revision':-1,
                 'title':('Check: '+key)[:200],'actor':'parties to the agreement',
-                'location':commitment.get('reminder_location', 'place of the agreement'),'kind':'verification',
+                'location':commitment.get('reminder_location', DEFAULT_PLACE),'kind':'verification',
                 'due_minute':state['world_minute']+1440,'conditions':[],
                 'references':commitment['references'][:12],
                 'audience':list(dict.fromkeys(['narrator',*commitment['audience']]))[:12],
@@ -307,6 +313,8 @@ class Agenda:
                 permitted.intersection_update(old['audience'])
                 constraints.append(('agenda:'+update['entry_id'],set(old['audience'])))
             for reference in update['references']:
+                # A source the entry already carries was accepted with its recorded audience.
+                if old and reference in old['references']:continue
                 audience=self._source_audience(reference,proposal['events'])
                 if audience is not None:
                     permitted.intersection_update(audience)
@@ -322,7 +330,14 @@ class Agenda:
             manifestation = commands and manifests(old or update) and update['status'] in ('done','finished')
             visible = permitted | ({'player'} if manifestation else set())
             if outcome and not set(outcome['audience'])<=visible:
-                raise ValueError('Automatic audience reduction contradicts the resolution event: '+identifier)
+                if not old or not set(outcome['audience'])<=set(old['audience'])|({'player'} if manifestation else set()):
+                    raise ValueError('Automatic audience reduction contradicts the resolution event: '+identifier)
+                # The entry and its outcome already share this audience: only a source newly cited is more private.
+                # Citing it adds nothing, so it is the citation that goes, not the turn.
+                private=[ref for ref,audience in constraints if not set(before)<=audience]
+                update['references']=[ref for ref in update['references'] if ref not in private] or ['agenda:'+identifier]
+                corrections.append({'entry_id':identifier,'references_removed':private})
+                continue
             update['audience']=[recipient for recipient in before if recipient in permitted]
             corrections.append({'entry_id':identifier,'audience_before':before,
                 'audience_after':list(update['audience']),
@@ -389,11 +404,15 @@ class Agenda:
         entry=self.get(identifier)
         return bool(entry and not entry['interrupt'] and entry['due_minute']<state['world_minute'])
 
-    def _due_at_review_stop(self, identifier, end):
-        """Non-interrupting backstage entry (outside chronicle and agreements) due exactly where the turn stops."""
-        if identifier.startswith((CHRONICLE_PREFIX,'accord:')):return False
+    def _just_reached(self, identifier, state, end):
+        """Non-interrupting entry (outside the chronicle) that came due within the last minutes of the turn.
+
+        The scene stopped as the date arrived. The entry stays due and is proposed late at the next turn; a longer
+        jump over it is still refused, which also catches a clock moved by mistake."""
+        if identifier.startswith(CHRONICLE_PREFIX):return False
         entry=self.get(identifier)
-        return bool(entry and not entry['interrupt'] and 'player' not in entry['audience'] and entry['due_minute']==end)
+        return bool(entry and not entry['interrupt'] and state['world_minute']<entry['due_minute']
+                    and end-entry['due_minute']<=JUST_REACHED_MINUTES)
 
     def _due_when_turn_starts(self, identifier, state):
         """Non-interrupting backstage entry (outside chronicle and agreements) due exactly at the turn's start."""
@@ -424,6 +443,17 @@ class Agenda:
         return long_activity(pending.get('text',''))
 
     @staticmethod
+    def normalize_repeated_updates(updates):
+        """An existing entry takes one update per turn: the first one, which treats it at its date, is kept."""
+        kept,corrections=[],[]
+        for update in updates:
+            if any(u['entry_id']==update['entry_id'] for u in kept) and update['expected_revision']!=-1:
+                corrections.append({'entry_id':update['entry_id'],'status_removed':update['status']})
+            else:
+                kept.append(update)
+        return kept,corrections
+
+    @staticmethod
     def normalize_chronicle_manifestations(proposal, updates):
         """A chronicle sign closed on a purely observable event the narrator left private is shown to the player.
 
@@ -440,6 +470,32 @@ class Agenda:
                 continue
             event['audience']=[*event['audience'],'player']
             corrections.append({'entry_id':update['entry_id'],'event_index':index,'audience_added':'player'})
+        return corrections
+
+    @staticmethod
+    def normalize_quiet_news_outcomes(proposal, updates):
+        """Link a private closure to its explicit, already visible news at the same instant."""
+        from .mechanics import instant
+        corrections=[]
+        events=proposal['events']
+        for update in updates:
+            index=update['outcome_event_index']
+            if (update['status'] not in ('done','finished')
+                    or not update['entry_id'].startswith(QUIET_NEWS_PREFIX)
+                    or type(index) is not int or not 0<=index<len(events)):
+                continue
+            closure=events[index]
+            reference='agenda:'+update['entry_id']
+            if 'player' in closure['audience'] or reference not in closure['causes']:
+                continue
+            candidates=[i for i,event in enumerate(events[:index])
+                        if event['event_id'] in closure['causes'] and reference in event['causes']
+                        and 'player' in event['audience'] and instant(event)==instant(closure)]
+            if len(candidates)!=1:
+                continue
+            update['outcome_event_index']=candidates[0]
+            corrections.append({'entry_id':update['entry_id'],'event_index_before':index,
+                                'event_index_after':candidates[0]})
         return corrections
 
     def normalize_followup_dates(self, proposal, updates, state):
@@ -553,9 +609,9 @@ class Agenda:
                 # Already missed by an earlier turn: this turn did not jump over it. It stays due and is proposed again.
                 if self._missed_before_turn(identifier,state):
                     continue
-                # The turn stops exactly at the arcs review and a quiet backstage step comes due on the same
-                # minute: the narrator was told to stop there, not to settle it. It stays due and is proposed again.
-                if arc_horizon is not None and end==arc_horizon and self._due_at_review_stop(identifier,end):
+                # The turn stops as a quiet entry comes due (an arcs review, a conversation, an operation that lasts
+                # one more minute): nothing was jumped over. It stays due and is proposed again.
+                if self._just_reached(identifier,state,end):
                     continue
                 # A quiet backstage step that comes due on the very minute this turn starts (the previous turn
                 # stopped there, e.g. at an arcs review) and that the narrator left alone: it stays due.
@@ -598,6 +654,8 @@ class Agenda:
             if old and not set(update['audience'])<=set(old['audience']):
                 raise ValueError('Widening the audience of a future event is forbidden.')
             for reference in update['references']:
+                # Same rule as normalize_audiences; widening stays refused just above.
+                if old and reference in old['references']:continue
                 audience=self._source_audience(reference,events)
                 if audience is not None and not set(update['audience'])<=audience:
                     raise ValueError('A private source cannot produce a public entry.')
@@ -622,8 +680,12 @@ class Agenda:
                 when=real['world_minute']
                 when_instant=instant(real)
                 early=self._early_verification_closure(proposal,old,update,real,state)
-                if old and old['due_minute']<=end and when_instant!=max(start_instant,old['due_minute']*60) and not early:
-                    expected_minute, expected_second = divmod(max(start_instant, old['due_minute'] * 60), 60)
+                expected=max(start_instant,old['due_minute']*60) if old else None
+                # An entry is dated to the minute: only an interruption has to fall on its exact second.
+                on_time=when_instant==expected or bool(old and not old['interrupt'] and when_instant>=expected
+                                                       and when_instant//60==expected//60)
+                if old and old['due_minute']<=end and not on_time and not early:
+                    expected_minute, expected_second = divmod(expected, 60)
                     raise ValueError('A crossed deadline must be handled at its date, not at the end of the jump. '
                                      f"Entry: {update['entry_id']}. Expected minute {expected_minute}, second "
                                      f"{expected_second}. Event {index} has minute {when}, second {real.get('world_second', 0)}.")
@@ -637,8 +699,10 @@ class Agenda:
                     raise ValueError('A step created and resolved within the turn must respect its fictional date.')
                 planned=old or update
                 manifestation=(manifests(planned) and update['status'] in ('done','finished'))
+                # An entry the player already knows hides nothing from an NPC who attends its outcome.
+                witnesses={r for r in outcome['audience'] if r.startswith('npc:')}
                 visible_audience=set(update['audience'])|(
-                    {'player'}|{r for r in outcome['audience'] if r.startswith('npc:')} if manifestation else set())
+                    {'player'}|witnesses if manifestation else witnesses if 'player' in planned['audience'] else set())
                 if not set(outcome['audience'])<=visible_audience:
                     raise ValueError('Resolution of a secret event with an unauthorized audience: '
                                      +update['entry_id']+'; event '+str(index)
