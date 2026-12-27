@@ -1,14 +1,24 @@
 """Indexed archives, extractive memos and bounded recovery, with no model."""
 import json
+import math
 import re
 import time
 
 from .contracts import check_json
-from .memory import memory_terms, memory_scores, words
+from .memory import memory_terms, words
 
 VERSION = 1
 MAX_CANDIDATES = 50
 TEXT_BUDGET = 16000
+# Older turns recalled by one search, the budget permitting, including a few whatever their age.
+MAX_TURNS = 12
+AGELESS_FROM, AGELESS_TURNS = 6, 3
+# Ranking: weight of a word of the request against a word of the scene, words too common to help,
+# and bonus of a turn just played, fading over about a hundred turns.
+REQUEST_WEIGHT = 6
+COMMON_SHARE, COMMON_FLOOR = .1, 8
+RECENT_WEIGHT, RECENT_TURNS = 1.5, 100
+ENDINGS = ('', 's', 'es', 'ed', 'ing', 'e', 'y', 'ies', 'ied')
 # Default memory topics: (identifier, title, trigger words, facet words). The narrator adds the campaign's own
 # topics through memory_updates.
 TOPICS = (
@@ -19,6 +29,18 @@ TOPICS = (
 
 def normalized(text):
     return ' '.join(words(text))
+
+
+def _stems(text):
+    """Significant words without their usual ending: a promise is also found through promised."""
+    stems = set()
+    for word in memory_terms(text):
+        for ending in ('ing', 'ied', 'ies', 'ed', 'es', 's', 'e', 'y'):
+            if word.endswith(ending) and len(word) - len(ending) >= 4:
+                word = word[:-len(ending)]
+                break
+        stems.add(word)
+    return stems
 
 
 class MemoryIndex:
@@ -160,8 +182,62 @@ class MemoryIndex:
     def _access(recipient):
         return "EXISTS (SELECT 1 FROM json_each(s.audience) WHERE value=?)", (recipient,)
 
+    def rank(self, wanted, scene='', recipient='narrator'):
+        """Past turns by relevance: [(score, source ids)], the best first.
+
+        A turn is one document: its narration and the events recorded with it, limited to what the recipient
+        may read. Rare words count more than words used everywhere, the words of the request more than those
+        of the current scene, and between two equal matches the more recent turn wins. A few places are kept
+        for the best matches of any age, so that a long story does not hide its beginning.
+        """
+        access, args = self._access(recipient)
+        turns, owner = {}, {}
+        for row in self.con.execute(f'''SELECT doc_id,request_id,reference,world_minute,length(text) AS size
+                FROM memory_sources s WHERE {access}''', args):
+            turn = turns.setdefault(row['request_id'] or row['reference'], {'docs':[], 'size':0, 'when':(0, 0)})
+            turn['docs'].append(row['doc_id'])
+            turn['size'] += row['size']
+            turn['when'] = max(turn['when'], (row['world_minute'] or 0, row['doc_id']))
+            owner[row['doc_id']] = turn
+        requested, context = _stems(wanted), _stems(scene)
+        if not turns or not (requested or context):
+            return []
+        average = sum(turn['size'] for turn in turns.values()) / len(turns)
+        found = {}
+        for stem in requested | context:
+            match = ' OR '.join('"' + stem + ending + '"' for ending in ENDINGS)
+            hits = {id(owner[row[0]]) for row in self.con.execute(
+                'SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?', (match,)) if row[0] in owner}
+            if hits:
+                found[stem] = hits
+        # A word present everywhere tells nothing, unless the request holds no better one.
+        ceiling = max(COMMON_FLOOR, len(turns) * COMMON_SHARE)
+        kept = {stem for stem, hits in found.items() if len(hits) <= ceiling}
+        if len(kept & requested) < 2:
+            kept |= set(sorted((stem for stem in found if stem in requested), key=lambda stem: len(found[stem]))[:2])
+        points = {key: 0.0 for key in map(id, turns.values())}
+        for stem in kept:
+            hits = found[stem]
+            rarity = math.log(1 + (len(turns) - len(hits) + .5) / (len(hits) + .5))
+            for key in hits:
+                points[key] += rarity * (REQUEST_WEIGHT if stem in requested else 1)
+        ordered = sorted(turns.values(), key=lambda turn: turn['when'], reverse=True)
+        ageless, recent = [], []
+        for age, turn in enumerate(ordered):
+            if points[id(turn)]:
+                score = points[id(turn)] * 2.2 / (1 + 1.2 * (.25 + .75 * turn['size'] / average))
+                ageless.append((score, turn['docs']))
+                recent.append((score * (1 + RECENT_WEIGHT * math.exp(-age / RECENT_TURNS)), turn['docs']))
+        ageless.sort(key=lambda item: item[0], reverse=True)
+        recent.sort(key=lambda item: item[0], reverse=True)
+        first = recent[:AGELESS_FROM]
+        kept = [docs for _, docs in first]
+        others = [item for item in ageless if item[1] not in kept][:AGELESS_TURNS]
+        kept += [docs for _, docs in others]
+        return first + others + [item for item in recent[AGELESS_FROM:] if item[1] not in kept]
+
     def search(self, query, recipient='narrator', limit=MAX_CANDIDATES, topic_id=None):
-        terms = sorted(memory_terms(query))[:24]
+        terms = sorted(memory_terms(query))
         if not terms:
             return []
         match = ' OR '.join('"'+term+'"' for term in terms)
@@ -223,6 +299,7 @@ class MemoryIndex:
         topic_ids = explicit_topics or self.topics_for(previous+' '+position,recipient=recipient)
         selected, files, origins = {}, [], {}
         exact_refs = set()
+        linked_refs = set()
         def remember(source, origin):
             selected.setdefault(source['doc_id'], source)
             origins.setdefault(source['doc_id'], set()).add(origin)
@@ -236,6 +313,17 @@ class MemoryIndex:
             if row and recipient in json.loads(row['audience']):
                 exact_refs.add(row['reference'])
                 remember(dict(row), 'requested_reference')
+        # A recorded conversation can mention a receipt whose numeric operations live
+        # in its events. Recover those records too, with the same audience checks.
+        for source in list(selected.values()):
+            if source['kind'] != 'exchange' or not source['request_id']:
+                continue
+            for row in self.con.execute("""SELECT * FROM memory_sources s
+                WHERE s.kind='event' AND s.request_id=?
+                AND EXISTS (SELECT 1 FROM json_each(s.audience) WHERE value=?)
+                ORDER BY s.event_order""", (source['request_id'], recipient)):
+                linked_refs.add(row['reference'])
+                remember(dict(row), 'requested_exchange_event')
         for topic_id in topic_ids[:3]:
             sources, topic = self._topic_sources(topic_id,recipient)
             if topic and sources:
@@ -244,51 +332,69 @@ class MemoryIndex:
                                  'references':[source['reference'] for source in sources]})
                 for source in sources:
                     remember(source, 'file:'+topic_id)
-        search_text = action+' '+query
-        if not memory_terms(search_text):
-            search_text = previous
-        queries = [search_text]
-        if previous and previous != search_text:
-            queries.append(search_text+' '+previous)
-        candidates = {}
-        for search_query in queries[:2]:
-            for source in self.search(search_query,recipient):
-                candidates[source['doc_id']] = source
-        scores = memory_scores([source['text'] for source in candidates.values()],action+' '+query,previous)
-        ranked = sorted(zip(scores,candidates.values()),key=lambda pair:(pair[0],pair[1]['doc_id']),reverse=True)
-        for _,source in ranked[:10]:
-            remember(source, 'search')
+        ranking = self.rank(action+' '+query, previous, recipient)
+        place = {doc_id:-number for number, (_, docs) in enumerate(ranking) for doc_id in docs}
+        relevance = {doc_id:score for score, docs in ranking for doc_id in docs}
+        candidates, turns = {}, 0
+        for _, docs in ranking[:MAX_CANDIDATES]:
+            marks = ','.join('?' for _ in docs)
+            sources = [dict(row) for row in self.con.execute(
+                f'SELECT * FROM memory_sources WHERE doc_id IN ({marks}) ORDER BY doc_id', docs)]
+            candidates.update({source['doc_id']:source for source in sources})
+            # The recent exchanges are already in front of the reader: leave their place to older turns.
+            if turns < MAX_TURNS and not any(source['kind'] == 'exchange' and source['seq'] in recent_seqs
+                                             for source in sources):
+                turns += 1
+                for source in sources:
+                    remember(source, 'search')
         access,args = self._access(recipient)
         for source in self.con.execute(f'''SELECT s.* FROM memory_sources s
             WHERE s.kind='event' AND {access} ORDER BY s.event_order DESC LIMIT 6''',args):
             remember(dict(source), 'recent')
         # The file helps to find; its origin must not displace a precise answer.
         pool = {**candidates, **selected}
-        relevance = dict(zip(pool, memory_scores([s['text'] for s in pool.values()], action+' '+query, previous)))
         ordered = sorted(selected.values(), key=lambda s: (
-            s['reference'] in exact_refs, relevance[s['doc_id']], s['doc_id']), reverse=True)
+            2 if s['reference'] in exact_refs else 1 if s['reference'] in linked_refs else 0,
+            place.get(s['doc_id'], -len(ranking)), s['kind'] == 'exchange', s['doc_id']), reverse=True)
         terms = memory_terms(action+' '+previous+' '+query)
         facts,exchanges,proofs = [],[],[]
         used, truncated = 0, False
+        # Turns whose whole narration is given, here or among the recent exchanges: their public facts repeat it.
+        told = {row[0] for seq in recent_seqs for row in self.con.execute(
+            "SELECT request_id FROM memory_sources WHERE kind='exchange' AND seq=? AND request_id IS NOT NULL", (seq,))}
         decisions = {s['reference']:{'reference':s['reference'], 'origins':sorted(origins.get(i, {'search'})),
-            'score':round(relevance[i], 6), 'status':'discarded', 'reason':'rank_search'} for i,s in pool.items()}
+            'score':round(relevance.get(i, 0), 6), 'status':'discarded', 'reason':'rank_search'} for i,s in pool.items()}
         kept_sources = []
         for source in ordered:
-            text = self._excerpt(source['text'],terms,max_chars=excerpt_chars)
+            source_text = source['text']
+            if source['kind'] == 'event' and source['payload'] and source['reference'] in exact_refs | linked_refs:
+                event = json.loads(source['payload'])
+                source_text += '\nRecorded changes: ' + check_json(event.get('changes', []))
+                source_text += '\nRecorded asset_operations: ' + check_json(event.get('asset_operations', []))
+            text = self._excerpt(source_text,terms,max_chars=excerpt_chars)
             decision = decisions[source['reference']]
-            decision.update(source_characters=len(source['text']), excerpt_characters=len(text),
-                            partial_excerpt=text!=source['text'])
+            # The last events stay in any case: the narrator cites them by identifier as causes.
+            if source['request_id'] in told and 'player' in json.loads(source['audience']) \
+                    and 'recent' not in origins.get(source['doc_id'], ()) \
+                    and source['reference'] not in exact_refs | linked_refs:
+                decision['reason'] = 'told_in_passage'
+                continue
+            decision.update(source_characters=len(source_text), excerpt_characters=len(text),
+                            partial_excerpt=text!=source_text)
             if used + len(text) > budget:
                 truncated = True
                 decision['reason'] = 'memory_budget'
                 continue
             used += len(text)
-            decision.update(status='kept', reason='requested_reference' if source['reference'] in exact_refs else 'relevance')
+            decision.update(status='kept', reason='requested_reference' if source['reference'] in exact_refs else
+                            'requested_exchange_event' if source['reference'] in linked_refs else 'relevance')
             kept_sources.append(source)
+            if source['kind'] == 'exchange' and text == source_text and source['request_id']:
+                told.add(source['request_id'])
             ref = source['reference']
             proofs.append({'reference':ref,'text':text,'minute':source['world_minute'],
                            'type':source['kind'],'audience':json.loads(source['audience']),
-                           'partial_excerpt':text!=source['text']})
+                           'partial_excerpt':text!=source_text})
             if source['kind']=='event':
                 facts.append({'id':ref,'text':text,'category':'fact','references':[ref],
                               'audience':json.loads(source['audience'])})
@@ -297,21 +403,24 @@ class MemoryIndex:
         # Neighbors only use the budget left after the main evidence.
         added_seqs = set(recent_seqs) | {e['seq'] for e in exchanges}
         neighbors = []
-        for source in kept_sources:
-            if source['kind']=='exchange' and source['seq'] not in recent_seqs:
-                seq = source['seq']
-                before = self.con.execute('SELECT seq,role,content FROM exchanges WHERE seq=?',(seq-1,)).fetchone()
-                after = self.con.execute("SELECT * FROM memory_sources WHERE seq=? AND kind='exchange'",(seq+2,)).fetchone()
-                for neighbor in ([dict(before)] if before and before['role']=='player' else []) + (
-                    [{'seq':after['seq'],'role':'narrator','content':after['text']}]
-                    if after and recipient in json.loads(after['audience']) else []):
-                    if neighbor['seq'] in added_seqs: continue
-                    fits = used + len(neighbor['content']) <= budget
-                    neighbors.append({'sequence':neighbor['seq'], 'reason':'neighbor' if fits else 'memory_budget',
-                                      'status':'kept' if fits else 'discarded'})
-                    if fits:
-                        exchanges.append(neighbor); used += len(neighbor['content']); added_seqs.add(neighbor['seq'])
-                    else: truncated = True
+        around = [source['seq'] for source in kept_sources
+                  if source['kind']=='exchange' and source['seq'] not in recent_seqs]
+        # First what the player had asked, short and needed to read the passage, then what followed it.
+        for seq, role in [(seq-1,'player') for seq in around] + [(seq+2,'narrator') for seq in around]:
+            if seq in added_seqs: continue
+            if role == 'player':
+                row = self.con.execute("SELECT content FROM exchanges WHERE seq=? AND role='player'",(seq,)).fetchone()
+            else:
+                row = self.con.execute(f'''SELECT text FROM memory_sources s
+                    WHERE kind='exchange' AND seq=? AND {access}''',(seq,*args)).fetchone()
+            if not row: continue
+            fits = used + len(row[0]) <= budget
+            neighbors.append({'sequence':seq, 'reason':'neighbor' if fits else 'memory_budget',
+                              'status':'kept' if fits else 'discarded'})
+            if fits:
+                exchanges.append({'seq':seq,'role':role,'content':row[0]})
+                used += len(row[0]); added_seqs.add(seq)
+            else: truncated = True
         kept_refs = {proof['reference'] for proof in proofs}
         for file in files:
             file['references'] = [ref for ref in file['references'] if ref in kept_refs]

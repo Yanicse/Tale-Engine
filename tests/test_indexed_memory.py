@@ -302,6 +302,53 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(item['text'], self.recorded[self.long_seq])
         self.assertFalse(item['partial_excerpt'])
 
+    def test_exact_exchange_recovers_structured_events_without_leaking_private_records(self):
+        with self.c.transaction() as con:
+            index = MemoryIndex(con)
+            index.sync()
+            rid = con.execute('SELECT request_id FROM memory_sources WHERE reference=?',
+                              (self.report_ref,)).fetchone()[0]
+            event = {'event_id': 'accounting_public', 'audience': ['narrator', 'player'],
+                     'world_minute': 0, 'description': 'The accountant confirms a transfer.',
+                     'changes': [{'operation': 'set', 'path': '/resources/player_silver', 'value': 137}],
+                     'asset_operations': [{'kind': 'payment', 'money_delta': 37}]}
+            index._insert('accounting_public', 'event', event['description'], ['narrator', 'player'],
+                          request_id=rid, event_order=100, payload=json.dumps(event))
+            index._insert('accounting_secret', 'event', 'Secret account 987654.', ['narrator'],
+                          request_id=rid, event_order=101, payload=json.dumps(event))
+            packet = index.packet('', query=self.report_ref, recipient='player', excerpt_chars=6000)
+            proof = next(p for p in packet['proofs'] if p['reference'] == 'accounting_public')
+            self.assertIn('"money_delta": 37', proof['text'])
+            self.assertIn('"value": 137', proof['text'])
+            self.assertFalse(proof['partial_excerpt'])
+            self.assertNotIn('accounting_secret', json.dumps(packet))
+            self.assertNotIn('987654', json.dumps(packet))
+            self.assertEqual(index.journal_for(packet)[0]['asset_operations'][0]['money_delta'], 37)
+        pending = self.c.begin_action('I sell the salvage and collect payment.')
+        self.c.recover_memory(pending['request_id'], self.report_ref)
+        prepared = self.c.prepare_turn(narrative_memory=True)
+        prompt = NarrativeLoop(self.c, RecordedNarrator()).build_prompt(prepared)
+        turn = json.loads(prompt.rsplit('\nCURRENT TURN\n', 1)[1])
+        fact = next(f for f in turn['extra_facts'] if f.get('id') == 'accounting_public')
+        self.assertIn('"money_delta": 37', fact['text'])
+        self.assertIn('do not request the same hypothetical underlying document again', prompt)
+
+    def test_exact_exchange_exposes_missing_operations_without_inventing_payment(self):
+        with self.c.transaction() as con:
+            index = MemoryIndex(con)
+            index.sync()
+            rid = con.execute('SELECT request_id FROM memory_sources WHERE reference=?',
+                              (self.report_ref,)).fetchone()[0]
+            event = {'description': 'A priced schedule is reviewed. No sale settles.', 'changes': [],
+                     'asset_operations': []}
+            index._insert('accounting_no_figures', 'event', event['description'], ['narrator', 'player'],
+                          request_id=rid, event_order=100, payload=json.dumps(event))
+            packet = index.packet('', query=self.report_ref, excerpt_chars=6000)
+            text = next(p['text'] for p in packet['proofs'] if p['reference'] == 'accounting_no_figures')
+            self.assertIn('Recorded changes: []', text)
+            self.assertIn('Recorded asset_operations: []', text)
+            self.assertNotIn('money_delta', text)
+
     def test_memo_update_unknown_reference_preserves_world_and_action(self):
         narrator = RecordedNarrator({'narration': self.recorded[self.report_seq], 'events': [], 'blocking_questions': [],
             'narrative_schema_version': '1.0', 'memory_request': None,
