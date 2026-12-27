@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from novel_engine import campaign_tools, cli, undo
 from novel_engine.adapters import ModelUnavailable
-from novel_engine.agenda import Agenda
+from novel_engine.agenda import Agenda, QUIET_NEWS_PREFIX
 from novel_engine.campaign import Campaign
 from novel_engine.creations import CreationRegistry
 from novel_engine.demo import configuration, event, initial_state, proposal
@@ -170,7 +170,7 @@ class UndoTests(unittest.TestCase):
         self.play('I enter.')
         before = self.picture()
         with self.c.transaction() as con:
-            pending = campaign_tools._pending_news(con)
+            pending = campaign_tools._pending(con, QUIET_NEWS_PREFIX)
         self.assertEqual(len(pending), 1)
         self.play('I sit.')
         self.assertEqual(undo.undo(self.c, apply=True)['action'], 'I sit.')
@@ -181,7 +181,7 @@ class UndoTests(unittest.TestCase):
         self.assertEqual(undo.undo(self.c, apply=True)['action'], 'I sit.')
         self.assertNotIn('quiet_news', self.c.config())
         with self.c.transaction() as con:
-            self.assertEqual(campaign_tools._pending_news(con), [])
+            self.assertEqual(campaign_tools._pending(con, QUIET_NEWS_PREFIX), [])
             self.assertEqual(Agenda(con).get(pending[0])['status'], 'cancelled')
 
     def test_only_ten_points_are_kept_and_other_files_are_left_alone(self):

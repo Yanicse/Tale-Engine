@@ -35,6 +35,11 @@ CONFLICT_DELAY = 1440
 CONFLICT_SPACING = 720
 CONFLICT_COOLDOWN = 3 * 1440
 IDENT = '^[a-z0-9_.-]{1,64}$'
+# First words of a name that are a title, a rank, a kinship or an adjective.
+NOT_NAMES = frozenset('''abbot admiral aunt baron baroness bishop black blind brother captain chief colonel commander count
+    countess dame doctor duchess duke elder emperor empress father general grand grandfather grandmother great judge king
+    lady lieutenant little lord madam madame major marshal master miss mister mistress mother officer prince princess
+    professor queen saint sergeant sister tall uncle white widow young'''.split())
 
 
 def active(config):
@@ -152,20 +157,26 @@ class Identities:
             if names:
                 known = next((self.keys[_key(name)] for name in names if _key(name) in self.keys), None)
                 self.add(known or re.sub(r'[^a-z0-9]+', '_', normalized(names[0])).strip('_')[:64], names)
-        self._given_names(met)
+        self._short_names(met)
 
-    def _given_names(self, met):
-        """The story often says "Velland" for "Mara Velland": the last word names its only owner."""
-        owners = {}
+    def _short_names(self, met):
+        """The story often says "Mara" or "Velland" for "Mara Velland": each word names its only owner."""
+        owners, first = {}, set()
         for ident, names in self.spellings.items():
             for name in names:
                 words = name.split()
-                if len(words) == 2 and len(words[1]) >= 4 and words[1][0].isupper():
+                if len(words) != 2 or not all(word[0].isupper() for word in words):
+                    continue
+                if len(words[1]) >= 4:
                     owners.setdefault(words[1], set()).add(ident)
+                # "Captain Orso" and "Old Marek" start with a word that names nobody.
+                if len(words[0]) >= 4 and words[0].casefold().rstrip('.') not in NOT_NAMES:
+                    owners.setdefault(words[0], set()).add(ident)
+                    first.add(words[0])
         for word, holders in owners.items():
             ident = next(iter(holders))
-            # Without a sheet of its own yet, only a hyphenated given name is sure not to be a title.
-            if len(holders) == 1 and _key(word) not in self.keys and (ident in met or '-' in word):
+            # Someone the story has not met yet is only recognized by a hyphenated last word, never a title.
+            if len(holders) == 1 and self.keys.get(_key(word), ident) == ident and (ident in met or '-' in word and word not in first):
                 self.add(ident, [word])
 
     def add(self, ident, names):

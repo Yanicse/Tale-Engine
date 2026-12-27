@@ -2,19 +2,25 @@
 
 `unblock` grants one more generation to the pending action once its budget is spent (two outages,
 two refused answers). `configure` switches the optional creations format, the bounded automatic
-recovery, the canon selection and the quiet news. Both preview by default; `apply=True` takes a backup of the save first.
+recovery, the canon selection, the quiet news and the relations. Both preview by default; `apply=True` takes a backup of
+the save first.
 """
 from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 
-from .agenda import ACTIVE, QUIET_NEWS_PREFIX, Agenda
+from .agenda import ACTIVE, QUIET_NEWS_PREFIX, RELATION_PREFIX, Agenda
 from .bounded_resume import POLICY
 from .contracts import ROOT, check_json
 from .maintenance import backup_before_write
 from .narrative import narrative_lock
 from .recovery import RecoveryBudget, exists
+
+# Options that schedule agenda entries: the prefix of those entries, their key in the report, and why they end.
+SCHEDULED = {
+    'quiet_news': (QUIET_NEWS_PREFIX, 'cancelled_news', 'The quiet news policy was switched off for this campaign.'),
+    'relation_format': (RELATION_PREFIX, 'cancelled_tensions', 'The relations were switched off for this campaign.')}
 
 
 def _read(campaign):
@@ -79,13 +85,13 @@ def unblock(campaign, apply=False):
             'next': 'Run `novel play --resume --retry`.'}
 
 
-def _pending_news(con):
-    """Ids of the quiet news entries that are still planned or postponed."""
+def _pending(con, prefix):
+    """Ids of the agenda entries of this kind that are still planned or postponed."""
     if not exists(con, 'world_agenda'):
         return []
     marks = ','.join('?' * len(ACTIVE))
     return [row[0] for row in con.execute(f'SELECT entry_id FROM world_agenda WHERE entry_id GLOB ? '
-                                          f'AND status IN ({marks}) ORDER BY entry_id', (QUIET_NEWS_PREFIX + '*', *ACTIVE))]
+                                          f'AND status IN ({marks}) ORDER BY entry_id', (prefix + '*', *ACTIVE))]
 
 
 def _pack_news(state, novels):
@@ -103,17 +109,17 @@ def _pack_news(state, novels):
     return policy
 
 
-def _cancel_news(con, state):
-    """Cancel the pending quiet news through the agenda history, as the scheduler does when a fight takes over."""
+def cancel_switched_off(con, state, config):
+    """Cancel, through the agenda history, the pending entries of the quiet news and relations this campaign has off."""
     agenda = Agenda(con)
-    cancelled = []
-    for entry_id in _pending_news(con):
+    cancelled = {}
+    for entry_id, key, name, reason in [(entry_id, key, name, reason) for key, (prefix, name, reason) in SCHEDULED.items()
+                                        if not config.get(key) for entry_id in _pending(con, prefix)]:
         entry = agenda.get(entry_id)
         update = {key: value for key, value in entry.items() if key != 'revision'}
-        update.update(status='cancelled', reason='The quiet news policy was switched off for this campaign.',
-                      expected_revision=entry['revision'], outcome_event_index=None)
-        agenda._put(update, 'configure:quiet_news_off', state['world_minute'], entry['revision'] + 1)
-        cancelled.append(entry_id)
+        update.update(status='cancelled', reason=reason, expected_revision=entry['revision'], outcome_event_index=None)
+        agenda._put(update, 'configure:' + key + '_off', state['world_minute'], entry['revision'] + 1)
+        cancelled.setdefault(name, []).append(entry_id)
     return cancelled
 
 
@@ -143,10 +149,15 @@ def configure(campaign, apply=False, creations=None, bounded_recovery=None, cano
               'canon_selection': bool(target.get('canon_selection', {}).get('enabled')),
               'relation_format': target.get('relation_format')}
     if quiet_news is not None:
-        with closing(sqlite3.connect(campaign.path.resolve().as_uri() + '?mode=ro', uri=True)) as con:
-            pending = [] if quiet_news else _pending_news(con)
-        report.update(quiet_news=target.get('quiet_news'), cancelled_news=pending)
-    if target == config and not report.get('cancelled_news'):
+        report['quiet_news'] = target.get('quiet_news')
+    waiting = {}
+    with closing(sqlite3.connect(campaign.path.resolve().as_uri() + '?mode=ro', uri=True)) as con:
+        for key, asked in (('quiet_news', quiet_news), ('relation_format', relations)):
+            if asked is not None:
+                prefix, name, _ = SCHEDULED[key]
+                waiting[name] = [] if asked else _pending(con, prefix)
+    report.update(waiting)
+    if target == config and not any(waiting.values()):
         return {**report, 'status': 'already_configured'}
     if not apply:
         return {**report, 'next': 'Add --apply to change it (the save is backed up first).'}
@@ -157,6 +168,6 @@ def configure(campaign, apply=False, creations=None, bounded_recovery=None, cano
                 if current != config:
                     raise ValueError('Campaign modified since the preview; nothing changed.')
                 con.execute('UPDATE campaign SET config=? WHERE id=1', (check_json(target),))
-                if quiet_news is False:
-                    report['cancelled_news'] = _cancel_news(con, state)
+                if quiet_news is False or relations is False:
+                    report.update(cancel_switched_off(con, state, target))
     return {**report, 'status': 'configured', 'mutation': True, 'backup': str(backup), 'model_calls': 0}

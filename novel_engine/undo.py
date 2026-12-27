@@ -167,12 +167,11 @@ def undo(campaign, apply=False):
     return {**report, 'status': 'undone', 'mutation': True, 'backup': str(backup), 'model_calls': 0}
 
 
-def _keep_news_off(con):
-    """The settings are kept: a quiet news entry must not come back once `novel configure` switched the news off."""
-    from .campaign_tools import _cancel_news
+def _keep_switched_off(con):
+    """The settings are kept: an entry of the quiet news or the relations must not come back once they are off."""
+    from .campaign_tools import cancel_switched_off
     state, config = map(json.loads, con.execute('SELECT state,config FROM main.campaign WHERE id=1').fetchone())
-    if not config.get('quiet_news'):
-        _cancel_news(con, state)
+    cancel_switched_off(con, state, config)
 
 
 def _restore(con):
@@ -198,6 +197,6 @@ def _restore(con):
         con.execute(f'INSERT INTO main."{name}" ({target}) SELECT {source} FROM point."{name}"')
     if con.execute("SELECT 1 FROM main.sqlite_master WHERE name='memory_fts'").fetchone():
         con.execute("INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')")
-    _keep_news_off(con)
+    _keep_switched_off(con)
     if con.execute('PRAGMA main.integrity_check').fetchone()[0] != 'ok':
         raise ValueError('SQLite integrity check failed; nothing changed.')

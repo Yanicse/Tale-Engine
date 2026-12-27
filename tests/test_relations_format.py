@@ -220,6 +220,17 @@ class ConflictTests(Fixture):
         self.assertEqual(result['status'], 'recorded', result)
         self.assertEqual(self.conflicts()[0]['status'], 'planned')
 
+    def test_switching_the_relations_off_cancels_the_pending_conflicts_even_after_an_undo(self):
+        self.play([entry('lina', 'marek', **self.ANGRY)])
+        pending = [item['entry_id'] for item in self.conflicts()]
+        self.play(action='I wait.')
+        self.assertEqual(configure(self.c, relations=False)['cancelled_tensions'], pending)
+        self.assertEqual(self.conflicts()[0]['status'], 'planned')
+        self.assertEqual(configure(self.c, apply=True, relations=False)['cancelled_tensions'], pending)
+        self.assertEqual(self.conflicts()[0]['status'], 'cancelled')
+        self.assertEqual(undo(self.c, apply=True)['status'], 'undone')
+        self.assertEqual(self.conflicts()[0]['status'], 'cancelled')
+
     def settle_other_deadlines(self):
         with self.c.transaction() as con:
             con.execute("UPDATE world_agenda SET status='finished' WHERE entry_id NOT LIKE 'relation:%'")
@@ -300,6 +311,28 @@ class IdentityTests(Fixture):
             people = Identities(con, self.c_state(con), config)
             self.assertEqual(people.cited('Velland waves at Ven-dal. The Regent and Marek wait for Corin.'),
                              ['mara_velland', 'orso_ven_dal'])
+
+    def test_either_word_of_a_name_leads_to_its_only_owner_but_a_title_does_not(self):
+        config = {'player_name': 'Hero', 'tracked_npcs': [
+            {'id': 'mara', 'name': 'Mara Velland'}, {'id': 'orso', 'name': 'Captain Orso'}, {'id': 'pavel', 'name': 'Pavel Reeve'},
+            {'id': 'ilse', 'name': 'Ilse Reeve'}, {'id': 'dr_holm', 'name': 'Doctor Holm'}]}
+        with self.c.transaction() as con:
+            people = Identities(con, self.c_state(con), config)
+            self.assertEqual(people.cited('Mara waves.'), ['mara'])
+            self.assertEqual(people.cited('Velland waves at Orso.'), ['mara', 'orso'])
+            self.assertEqual(people.cited('The Captain and the Doctor wait. Captain! Doctor!'), [])
+            self.assertEqual(people.cited('Reeve is late.'), [])  # Shared by two people: identifies none.
+            self.assertEqual(people.cited('Pavel sees Ilse.'), ['pavel', 'ilse'])
+            self.assertEqual(people.resolve('unknown', 'Mara'), 'mara')
+            self.assertEqual(people.resolve('reeve'), 'reeve')
+
+    def test_someone_not_met_yet_is_not_recognized_by_a_first_word(self):
+        from unittest.mock import patch
+        with patch('novel_engine.relations._canon_people', return_value=[('c1', 'Winter Regent')]), \
+                self.c.transaction() as con:
+            people = Identities(con, self.c_state(con), {'player_name': 'Hero'})
+            self.assertEqual(people.cited('Winter comes. The Regent waits.'), [])
+            self.assertEqual(people.cited('The Winter Regent waits.'), ['winter_regent'])
 
     @staticmethod
     def c_state(con):
