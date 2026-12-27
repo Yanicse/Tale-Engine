@@ -107,6 +107,9 @@ def _plan(path):
             before = json.loads(saved.execute('SELECT state FROM campaign WHERE id=1').fetchone()[0])
             versions = [c.execute('PRAGMA user_version').fetchone()[0] for c in (con, saved)]
             last = [c.execute('SELECT message_id FROM exchanges WHERE seq=?', (point[0],)).fetchone() for c in (con, saved)]
+            imports = [c.execute('SELECT COUNT(*) FROM relation_imports').fetchone()[0]
+                       if c.execute("SELECT 1 FROM sqlite_master WHERE name='relation_imports'").fetchone() else 0
+                       for c in (con, saved)]
             known = saved.execute(f'SELECT COALESCE(MAX({ROWID}),0) FROM requests').fetchone()[0]
         recorded = {row[0] for row in con.execute(
             "SELECT request_id FROM requests WHERE rowid>? AND json_extract(result,'$.status')='recorded'", (known,))}
@@ -116,7 +119,7 @@ def _plan(path):
     # point of a story already taken back must never leave with it.
     if (len(actions) != 1 or len(recorded) > 1 or not recorded <= answers
             or state['state_version'] - before['state_version'] != len(recorded)
-            or last[0] != last[1] or versions[0] != versions[1]
+            or last[0] != last[1] or versions[0] != versions[1] or imports[0] != imports[1]
             or any(before[key] != state[key] for key in ('campaign_id', 'versions'))):
         return {**report, 'status': 'nothing_to_undo',
                 'reason': 'The last turn has no restore point of its own; nothing is taken back blindly.'}, None

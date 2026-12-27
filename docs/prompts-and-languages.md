@@ -10,7 +10,7 @@ There are three separate languages in a campaign.
 
 ## The reading page
 
-Every text of the page is a key of `novel_engine/ui_text.py` (about 175 keys, with `{placeholders}` such as `{name}`).
+Every text of the page is a key of `novel_engine/ui_text.py` (about 195 keys, with `{placeholders}` such as `{name}`).
 English is the reference and `fr` is bundled. A language pack translates; a missing key falls back to English.
 
 To change a few texts for one novel, set `labels` in `theme.json`:
@@ -26,7 +26,7 @@ so that a `language` written as a name, such as `French`, resolves to its code.
 ## The narrator's instructions
 
 The long instruction texts are files, read exactly as written: `novel_engine/prompts/en/<module>.<name>.md`, for
-example `instructions.opening.md` or `agenda_protocol.instructions.md` (30 files). Code fills a few placeholders with
+example `instructions.opening.md` or `agenda_protocol.instructions.md` (32 files). Code fills a few placeholders with
 `str.format` (`{word_range}` in `instructions.story.md`; `{limit}`, `{first}`, `{last}` and `{excerpt}` in
 `canon_build.prompt.md`), so keep those and double any other brace you add.
 

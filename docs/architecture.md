@@ -41,6 +41,17 @@ read the `player` audience only. Tracked NPCs and factions act through private a
 Canon facts are private to the narrator; knowing a fact in the book does not mean the character knows it.
 A testimony or an offer is not a verified fact, and a creation (an invented detail) is recorded as such.
 
+## Relations between characters
+
+With `relation_format` on, each pair has one sheet per direction: bond, opinion, trust, affection and tension, last meeting, open
+grievances, debts and promises, and every past change with its cause. The narrator receives the sheets of the people of the scene
+and a list of pairs that need a verdict, "changed" or "unchanged". The engine computes the levels, limits a change to two steps,
+keeps one identifier per person and requires a recorded source. An unusable entry is dropped and its pair is proposed again: a
+relation never makes a turn fail. The known layer of a sheet, the only one the page shows, needs a source open to the player.
+
+A strong tension becomes a private agenda entry `relation:*`: at most two at a time, dated, never interrupting, and not again for
+the same pair before three days. It waits if the narrator leaves it, so it cannot block a time jump.
+
 ## The world keeps moving
 
 The agenda holds deadlines on the fictional clock; the planner periodically summarizes the story and, when the pack ships
@@ -55,7 +66,7 @@ the player acts. The player's message always interrupts background work.
 | state and save | `campaign`, `schema`, `recovery`, `bounded_resume`, `resume`, `attempt_archives` |
 | memory and canon | `memory`, `indexed_memory`, `canon_selection`, `targeted_context`, `canon_build`, `ingest` |
 | world | `agenda`, `agenda_protocol`, `planner`, `arcs`, `routine`, `background`, `scene_pacing` |
-| rules | `possessions`, `character`, `abilities`, `magic`, `cooldowns`, `consequences`, `creations` |
+| rules | `possessions`, `character`, `abilities`, `magic`, `cooldowns`, `consequences`, `creations`, `relations`, `relations_backfill` |
 | maintenance | `campaign_tools` (`novel unblock`, `novel configure`), `undo` (`novel undo`), `world_setup`, `maintenance` |
 | packs and page | `pack`, `pack_check`, `ui_text`, `reader`, `reader_page.html`, `scripts/read_game.py` |
 | texts | `prompts`, `prompts/en/*.md`, `assets/docs/engine/` (agent rules, contracts, examples) |

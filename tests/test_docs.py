@@ -34,7 +34,7 @@ class DocsTest(unittest.TestCase):
 
     def test_every_novel_command_named_exists(self):
         commands = set(cli.SCRIPTS) | {'doctor', 'init', 'ingest', 'canon', 'character', 'campaign', 'example', 'validate',
-                                         'unblock', 'undo', 'configure'}
+                                         'unblock', 'undo', 'configure', 'relations'}
         for page in PAGES:
             for name in COMMAND.findall(text(page)):
                 self.assertIn(name, commands, f'{page.name}: novel {name}')
@@ -53,8 +53,8 @@ class DocsTest(unittest.TestCase):
         for relative in ('ui_text.py', 'resources/icons', 'resources/CREDITS.md', 'assets/examples/lantern_bay/novel.json',
                          'prompts/en/instructions.opening.md', 'prompts/en/agenda_protocol.instructions.md'):
             self.assertTrue((root / relative).exists(), relative)
-        self.assertEqual(len(prompts.names('en')), 30)
-        self.assertIn('(30 files)', text(DOCS / 'prompts-and-languages.md'))
+        self.assertEqual(len(prompts.names('en')), 32)
+        self.assertIn('(32 files)', text(DOCS / 'prompts-and-languages.md'))
 
     def test_no_page_mentions_the_original_project(self):
         for page in PAGES:
@@ -91,8 +91,8 @@ class DocsTest(unittest.TestCase):
                 self.assertNotIn(phrase, text(root / name), name)
 
     def test_the_documented_defaults_match_the_code(self):
-        self.assertTrue(165 <= len(ui_text.EN) <= 185, 'docs say about 175 page texts')
-        self.assertIn('about 175 keys', text(DOCS / 'prompts-and-languages.md'))
+        self.assertTrue(185 <= len(ui_text.EN) <= 205, 'docs say about 195 page texts')
+        self.assertIn('about 195 keys', text(DOCS / 'prompts-and-languages.md'))
         from novel_engine.engines import DEFAULT_CODEX_MODEL
         from novel_engine.narration_codex import DEFAULT_NARRATIVE_TIMEOUT, CodexNarrator
         self.assertIn(f'`{DEFAULT_CODEX_MODEL}` for `codex`', text(DOCS / 'engines.md'))

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from novel_engine import ui_text
 from novel_engine.pack import clean_theme
+from novel_engine.relations import LEDGER_KINDS, TONES
 
 PAGE = (Path(__file__).resolve().parents[1] / 'novel_engine' / 'reader_page.html').read_text(encoding='utf-8')
 
@@ -22,7 +23,7 @@ class LanguagePacks(unittest.TestCase):
                                  set(ui_text.PLACEHOLDER.findall(ui_text.EN[key])), (code, key))
 
     def test_the_french_pack_translates_every_text(self):
-        same = {'tab.possessions', 'tab.agenda', 'mode.auto', 'mode.arcane', 'input.aria', 'mana.title', 'header.version', 'status.intention'}
+        same = {'tab.possessions', 'tab.agenda', 'tab.relations', 'tone.hostile', 'mode.auto', 'mode.arcane', 'input.aria', 'mana.title', 'header.version', 'status.intention'}
         untranslated = {key for key, text in ui_text.PACKS['fr'].items() if text == ui_text.EN[key]}
         self.assertEqual(sorted(untranslated - same), [])
 
@@ -47,7 +48,8 @@ class PageUsesKnownKeys(unittest.TestCase):
         asked = {k for k in re.findall(r"\btr\('([a-z_.]+)'", PAGE) if not k.endswith('.')}
         asked |= {f'mode.{m}' for m in ('auto', 'day', 'night', 'arcane', 'frost', 'scifi')}
         asked |= {f'precision.{p}' for p in ('exact', 'approximate', 'unknown')}
-        asked |= {f'tab.{t}' for t in ('story', 'scene', 'npc', 'possessions', 'agenda', 'summaries', 'abilities', 'creations')}
+        asked |= {f'tab.{t}' for t in ('story', 'scene', 'npc', 'possessions', 'agenda', 'summaries', 'abilities', 'creations', 'relations')}
+        asked |= {f'tone.{t}' for t in TONES} | {f'ledger.{k}' for k in (*LEDGER_KINDS, 'open', 'settled')}
         self.assertTrue(asked)
         self.assertEqual(sorted(asked - set(ui_text.EN)), [])
 

@@ -118,9 +118,9 @@ def _cancel_news(con, state):
 
 
 def configure(campaign, apply=False, creations=None, bounded_recovery=None, canon_selection=None,
-              quiet_news=None, novels=None):
-    """Switch the creations format, the bounded recovery, the canon selection and/or the quiet news of an existing
-    campaign. `novels` is the folder that holds the novel packs (the default one when omitted)."""
+              quiet_news=None, novels=None, relations=None):
+    """Switch the creations format, the bounded recovery, the canon selection, the quiet news and/or the relations of
+    an existing campaign. `novels` is the folder that holds the novel packs (the default one when omitted)."""
     state, config, _ = _read(campaign)
     target = dict(config)
     if creations is not None:
@@ -133,10 +133,15 @@ def configure(campaign, apply=False, creations=None, bounded_recovery=None, cano
         target['quiet_news'] = _pack_news(state, novels or ROOT / 'novels')
     elif quiet_news is not None:
         target.pop('quiet_news', None)
+    if relations:
+        target['relation_format'] = '1'
+    elif relations is False:
+        target.pop('relation_format', None)  # Without the key the prompts are exactly those of a campaign without it.
     report = {'status': 'preview', 'mutation': False, 'campaign_id': state['campaign_id'],
               'state_version': state['state_version'], 'creation_format': target.get('creation_format'),
               'recovery_policy': target.get('recovery_policy'),
-              'canon_selection': bool(target.get('canon_selection', {}).get('enabled'))}
+              'canon_selection': bool(target.get('canon_selection', {}).get('enabled')),
+              'relation_format': target.get('relation_format')}
     if quiet_news is not None:
         with closing(sqlite3.connect(campaign.path.resolve().as_uri() + '?mode=ro', uri=True)) as con:
             pending = [] if quiet_news else _pending_news(con)

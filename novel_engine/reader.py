@@ -17,6 +17,7 @@ from .creations import CreationRegistry
 from .planner import WorldPlanner
 from .possessions import packet as possessions_packet
 from .recovery import MAX_GENERATIONS
+from .relations import RelationRegistry, active as relations_active
 from .undo import undoable
 
 PAGE = 20
@@ -136,6 +137,7 @@ class Reader:
                     'exchange_count': count, 'last_seq': last,
                     'undo': undoable(self.path),
                     'creations_tab': config.get('creation_format') == '1',
+                    'relations_tab': relations_active(config),
                     # Page presentation: character name and subtitle are free per campaign.
                     'character': config.get('player_name'),
                     'subtitle': config.get('reader', {}).get('subtitle', '')}
@@ -312,3 +314,16 @@ class Reader:
             if not CreationRegistry(con).exists():  # Active format, nothing invented yet.
                 return {'creations': []}
             return _clean({'creations': CreationRegistry(con).packet('', 'player')})
+
+    def relations(self):
+        """Relations as the player character perceives them; the private layer never leaves the registry."""
+        with closing(self._connect()) as con:
+            state, config = self._campaign(con)
+            if not relations_active(config):
+                return None
+            links = RelationRegistry(con).player_view()
+            opening = opening_minute(config)
+            for link in links:
+                for item in [*link['changes'], *([link['last_meeting']] if link['last_meeting'] else [])]:
+                    item['date'] = date(item['world_minute'], opening)
+            return _clean({'player_name': config.get('player_name') or state['campaign_id'], 'links': links})

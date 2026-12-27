@@ -175,6 +175,8 @@ class NarrativeLoop:
             documents = select_documents(documents, modules, packet)
             self.last_metrics['rule_modules'] = modules
         from .instructions import WORLD_UNKNOWNS, RELATIONS, LOCAL_SHEETS
+        if prepared['campaign_rules'].get('relation_format')=='1':
+            from .relations import INSTRUCTIONS as RELATIONS
         instructions+=WORLD_UNKNOWNS+RELATIONS+LOCAL_SHEETS
         if packet.get('npc_sheets'):
             from .npc_sheets import INSTRUCTIONS as NPC_INSTRUCTIONS
@@ -243,6 +245,8 @@ class NarrativeLoop:
             packet['npc_sheets'] = deepcopy(prepared['npc_sheets'])
         if prepared.get('place_reminders'):
             packet['place_reminders'] = deepcopy(prepared['place_reminders'])
+        if 'character_relations' in prepared:
+            packet['character_relations'] = deepcopy(prepared['character_relations'])
         from .scene_pacing import packet as pacing_packet
         with self.campaign.transaction() as con:
             pacing = pacing_packet(con, json.loads(con.execute('SELECT config FROM campaign WHERE id=1').fetchone()[0]))
@@ -300,6 +304,7 @@ class NarrativeLoop:
         reference_ids.update(ref for item in packet['campaign_creations'] for ref in item['references'])
         reference_ids.update(ref for item in packet.get('npc_sheets',[]) for ref in item['references'])
         reference_ids.update(ref for item in packet.get('place_reminders',[]) for ref in item['references'])
+        reference_ids.update(ref for item in packet.get('character_relations',{}).get('links',[]) for ref in item['references'])
         reference_ids.update('exchange:'+str(item['seq']) for item in packet.get('recalled_exchanges',[]) if item['role']=='narrator')
         reference_ids.update('exchange:'+str(item['seq']) for item in history if item['role']=='narrator')
         reference_ids.update(item['reference'] for item in packet.get('memory_proofs',[]))
@@ -343,7 +348,7 @@ class NarrativeLoop:
                 omitted_blocks.append('refused_response')
                 packet['omitted_blocks'] = omitted_blocks
                 prompt = compose()
-            for key in ('world_planning','files','npc_sheets','place_reminders','omitted_entities_index'):
+            for key in ('world_planning','files','npc_sheets','place_reminders','character_relations','omitted_entities_index'):
                 if len(prompt.encode('utf-8'))<=self.context_budget_bytes:break
                 if key in packet:
                     omitted_blocks.append(key)
@@ -427,6 +432,11 @@ class NarrativeLoop:
             row = con.execute('SELECT * FROM narrative_attempts WHERE request_id=?',(request_id,)).fetchone()
             return {**dict(row),'proposal':archives.restore(con,request_id,row['proposal'])} if row else None
 
+    def _stored_relations(self):
+        """Kept with the answer only when the format is on: the receipts of other campaigns do not change."""
+        changes = getattr(self,'_relation_changes',None)
+        return {} if changes is None else {'relation_changes':changes}
+
     def _turn_correction(self, prepared, attempt, retry):
         """Send the previous refusal as editing context, with no authority as a source."""
         reason = None
@@ -507,6 +517,9 @@ class NarrativeLoop:
     def _proposal(self, prepared, response, packet=None):
         from .narration_codex import normalize_response
         response = normalize_response(response)
+        self._relation_changes = None
+        relation_updates = response.pop('relation_updates', [])
+        relation_unchanged = response.pop('relation_unchanged', [])
         self._creation_updates = response.pop('creation_updates', [])
         response.pop('creation_schema_version', None)
         if self._creation_updates and prepared['campaign_rules'].get('creation_format')!='1':
@@ -658,6 +671,13 @@ class NarrativeLoop:
                                  agenda_allowed,prepared['state'],agenda_packet)
             from .scene_pacing import validate as validate_pacing
             validate_pacing(packet.get('scene_pacing', []), proposal, agenda_updates)
+        if prepared['campaign_rules'].get('relation_format')=='1' and not proposal['blocking_questions']:
+            # Only references of this turn or provided to the narrator; the registry reads their audience.
+            for update in relation_updates:
+                update['references'] = [ref for ref in update['references'] if ref in allowed
+                                        or ref in ('current_turn','current_action') or ref.startswith('current_event:')]
+            self._relation_changes = {'updates':relation_updates,'unchanged':relation_unchanged,
+                                      'to_review':packet.get('character_relations',{}).get('to_review',[])}
         self._memory_updates = updates
         self._agenda_changes={'updates':agenda_updates,'continuation':continuation,
                               'roll_checks':rolls}
@@ -814,6 +834,7 @@ class NarrativeLoop:
                     self._memory_updates = stored.get('memory_updates',[])
                     self._creation_updates = stored.get('creation_updates',[])
                     self._location_reminders = stored.get('location_reminders',[])
+                    self._relation_changes = stored.get('relation_changes')
                     self._agenda_changes=stored.get('agenda_changes',{'updates':[],'continuation':None,'roll_checks':[]})
                     self.last_metrics['agenda_audience_corrections']=json.loads(attempt['metrics']).get('agenda_audience_corrections',[])
                     self.last_metrics['agenda_date_corrections']=json.loads(attempt['metrics']).get('agenda_date_corrections',[])
@@ -884,6 +905,10 @@ class NarrativeLoop:
                         self.last_metrics['model_calls']=getattr(self.narrator,'last_metrics',{}).get('model_calls',1)+self.last_metrics.get('planner',{}).get('model_calls',0)
                     self.last_metrics['generation_seconds'] = round(time.monotonic()-generation_start,3)
                     from .narration_codex import normalize_response
+                    if isinstance(response,dict) and 'relation_updates' in response:
+                        from .relations import clean_response
+                        unusable = clean_response(deepcopy(response))
+                        if unusable:self.last_metrics['relation_entries_unusable'] = unusable
                     response = normalize_response(response)
                     if response['memory_request']:
                         memory_query = response['memory_request']['query']
@@ -900,6 +925,7 @@ class NarrativeLoop:
                     self._save_attempt(request_id,'prepare',{'proposal':proposal,'memory_updates':self._memory_updates,
                                                            'creation_updates':self._creation_updates,
                                                            'location_reminders':self._location_reminders,
+                                                           **self._stored_relations(),
                                                            'agenda_changes':self._agenda_changes,'expected_versions':expected_versions})
                 except (ModelUnavailable,ValueError,TypeError,KeyError,KeyboardInterrupt) as exc:
                     if received is None and generation_attempted:
@@ -931,12 +957,16 @@ class NarrativeLoop:
             result = self.campaign.apply(proposal,memory_updates=self._memory_updates,
                                          creation_updates=getattr(self,'_creation_updates',[]),
                                          location_reminders=getattr(self,'_location_reminders',[]),
+                                         relation_changes=getattr(self,'_relation_changes',None),
                                          agenda_changes=self._agenda_changes,expected_versions=expected_versions)
+            if getattr(self,'_relation_changes',None) is not None:
+                self.last_metrics['relations'] = self.campaign.relation_report(request_id)
             self.last_metrics['application_seconds'] = round(time.monotonic()-application_start,3)
             self.last_metrics['total_seconds'] = round(time.monotonic()-started,3)
             self._save_attempt(request_id,result['status'],{'proposal':proposal,'memory_updates':self._memory_updates,
                                                          'creation_updates':getattr(self,'_creation_updates',[]),
                                                          'location_reminders':getattr(self,'_location_reminders',[]),
+                                                         **self._stored_relations(),
                                                          'agenda_changes':self._agenda_changes,'expected_versions':expected_versions},
                                reason=result['reason'] if result['status']=='rejected' else '')
             # Only the text returned by the transaction can be displayed.

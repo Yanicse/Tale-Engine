@@ -106,6 +106,19 @@ nav button[aria-selected="true"]{box-shadow:0 2px 8px -2px var(--shadow)}
 #theme svg{display:none}
 #theme[data-mode="auto"] .t-auto,#theme[data-mode="day"] .t-day,#theme[data-mode="night"] .t-night,#theme[data-mode="arcane"] .t-arcane,#theme[data-mode="frost"] .t-frost,#theme[data-mode="scifi"] .t-scifi{display:block}
 
+/* Relations graph */
+.relation-graph{display:block;width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.relation-graph text{fill:var(--text);font:600 15px var(--sans);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round;pointer-events:none}
+.relation-node circle{fill:var(--player);stroke:var(--accent);stroke-width:2}.relation-node.hub circle{stroke-width:4}
+.relation-graph .letters{stroke:none;font-size:14px}
+.relation-node,.relation-line{cursor:pointer;outline:none}
+.relation-node:hover circle,.relation-node:focus-visible circle{stroke:var(--text);stroke-width:4}
+.relation-line:hover path:first-child,.relation-line:focus-visible path:first-child{stroke:var(--text)!important}
+.relation-all{margin:0 0 14px}
+.relation-legend{display:flex;flex-wrap:wrap;gap:6px 18px;font:14px var(--sans);color:var(--muted)}
+.relation-legend span{display:inline-flex;align-items:center;gap:7px}
+@media (max-width:640px){.relation-graph text{font-size:22px}.relation-graph .letters{font-size:18px}}
+
 /* Content */
 main{max-width:var(--maxw);margin:0 auto;padding:26px 16px 46px}
 #content.c-story,#content.c-scene,#content.c-npc,#content.c-summaries,#content.c-agenda{max-width:var(--reader);margin:0 auto}
@@ -302,6 +315,7 @@ html,body,.card,.action,.scene-text,.hpRow,nav,.navbar,footer,.chip,textarea,sel
 <svg id="ico-agenda" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
 <svg id="ico-summaries" viewBox="0 0 24 24"><path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.8V8.5h4.8M9 12.5h7M9 16h7"/></svg>
 <svg id="ico-abilities" viewBox="0 0 24 24"><path d="M12 2.8l2.3 6.6 6.9 2.6-6.9 2.6L12 21.2l-2.3-6.6L2.8 12l6.9-2.6z"/></svg>
+<svg id="ico-relations" viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"/><circle cx="18" cy="7" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 7h6M7.5 9.6l3 5.8M16.5 9.6l-3 5.8"/></svg>
 <svg id="ico-creations" viewBox="0 0 24 24"><path d="M20.5 3.5c-7.5 0-12.5 4-13.5 11L5 20l5.5-2c7-1 11-6 10-14.5z"/><path d="M9 15.5l7-7"/></svg>
 </div>
 <header class="masthead">
@@ -368,7 +382,7 @@ html,body,.card,.action,.scene-text,.hpRow,nav,.navbar,footer,.chip,textarea,sel
 <script>
 (function(){
 'use strict';
-var TABS=['story','scene','npc','possessions','agenda','summaries','abilities','creations'];
+var TABS=['story','scene','npc','relations','possessions','agenda','summaries','abilities','creations'];
 var MODES=['auto','day','night','arcane','frost','scifi'],cfg={},LABELS={},PRESET_MODE={classic:'day','dark-fantasy':'night',arcane:'arcane',frost:'frost',scifi:'scifi'};
 var state=null,current='story',newest=0,tail=true,olderLoaded=false,first=null,query='',mode='auto';
 var content=document.getElementById('content');
@@ -539,6 +553,7 @@ function showTabs(){
   var nav=document.getElementById('tabs');clearList(nav);
   TABS.forEach(function(id){
     if(id==='creations'&&!(state&&state.creations_tab))return;
+    if(id==='relations'&&!(state&&state.relations_tab))return;
     var b=el('button');b.type='button';b.setAttribute('role','tab');
     var iconEl=iconFor(id);if(iconEl)b.appendChild(iconEl);b.appendChild(el('span',null,tr('tab.'+id)));
     b.setAttribute('aria-selected',id===current?'true':'false');
@@ -895,11 +910,82 @@ function creations(){
   }).catch(function(){clearList(content);content.appendChild(el('p','empty',tr('creations.inactive')))});
 }
 
+// Known relations: a graph drawn here, and the same content as a list for reading and for small screens.
+var TONE_STYLE={close:['var(--gold)',4,''],friendly:['var(--gold)',2,''],neutral:['var(--muted)',1.5,''],wary:['var(--muted)',2,'7 5'],tense:['var(--blood)',2,'7 5'],hostile:['var(--blood)',4,''],unclear:['var(--muted)',1.5,'2 5']};
+var GRAPH_PEOPLE=16;
+function svg(tag,attributes){var e=document.createElementNS(document.getElementById('dial').namespaceURI,tag);Object.keys(attributes||{}).forEach(function(k){e.setAttribute(k,attributes[k])});return e}
+function toneLine(tone,attributes){var s=TONE_STYLE[tone]||TONE_STYLE.unclear;return svg('path',Object.assign({fill:'none',style:'stroke:'+s[0],'stroke-width':s[1],'stroke-dasharray':s[2],'stroke-linecap':'round'},attributes))}
+function activate(node,label,act){
+  node.setAttribute('role','button');node.setAttribute('tabindex','0');node.setAttribute('aria-label',label);
+  node.addEventListener('click',act);node.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();act()}});
+}
+function relationCard(l){
+  var c=cardBadge(tr('relations.towards',{from:l.from_name,to:l.to_name}),tr('tone.'+l.tone),l.tone==='hostile'||l.tone==='tense'?'blood':'',[l.nature,l.impression]);
+  if(l.last_meeting){var m=el('p','tagline');m.appendChild(el('b',null,tr('relations.met')));m.appendChild(document.createTextNode(l.last_meeting.date+(l.last_meeting.place?', '+place(l.last_meeting.place):'')));c.appendChild(m)}
+  l.ledger.forEach(function(i){var p=el('p','tagline');p.appendChild(el('b',null,tr('ledger.'+i.kind)+' ('+tr('ledger.'+i.status)+') '));p.appendChild(document.createTextNode(i.text));c.appendChild(p)});
+  var d=el('details');d.appendChild(el('summary',null,tr('relations.history')));
+  l.changes.forEach(function(x){
+    var p=el('p');p.appendChild(el('b',null,x.date+' · '+tr('tone.'+x.tone)+' '));p.appendChild(document.createTextNode(x.reason+' '));
+    if(x.seq)p.appendChild(passageLink(x.seq,tr('open_story')));d.appendChild(p);
+  });
+  c.appendChild(d);return c;
+}
+function relationGraph(links,choose){
+  var names={},weight={};
+  links.forEach(function(l){names[l.from_id]=l.from_name;names[l.to_id]=l.to_name;[l.from_id,l.to_id].forEach(function(p){weight[p]=(weight[p]||0)+1+(l.from_id==='player'||l.to_id==='player'?.5:0)})});
+  var people=Object.keys(names).filter(function(p){return p!=='player'}).sort(function(a,b){return weight[b]-weight[a]||(names[a]<names[b]?-1:1)});
+  var shown=people.slice(0,GRAPH_PEOPLE),hub=!!names.player,position={player:[400,300]};
+  shown.forEach(function(p,i){var a=-Math.PI/2+i*2*Math.PI/shown.length;position[p]=[400+300*Math.cos(a),300+235*Math.sin(a)]});
+  var g=svg('svg',{viewBox:'0 0 800 600','class':'relation-graph',role:'group','aria-label':tr('relations.graph')});
+  links.forEach(function(l){
+    var a=position[l.from_id],b=position[l.to_id];if(!a||!b)return;
+    // Each direction bends to its own side, so that two different opinions stay two lines.
+    var x=b[0]-a[0],y=b[1]-a[1],n=Math.sqrt(x*x+y*y)||1;
+    // A line between two others goes round the player's character instead of behind it.
+    var across=hub&&l.from_id!=='player'&&l.to_id!=='player'&&Math.abs((400-a[0])*y-(300-a[1])*x)/n<70,bend=across?170:26,d='M'+a[0]+' '+a[1]+' Q'+((a[0]+b[0])/2-y/n*bend)+' '+((a[1]+b[1])/2+x/n*bend)+' '+b[0]+' '+b[1];
+    var group=svg('g',{'class':'relation-line'});group.appendChild(toneLine(l.tone,{d:d}));group.appendChild(svg('path',{d:d,fill:'none',stroke:'transparent','stroke-width':16}));
+    activate(group,tr('relations.towards',{from:l.from_name,to:l.to_name})+': '+tr('tone.'+l.tone),function(){choose([l.from_id,l.to_id])});g.appendChild(group);
+  });
+  (hub?['player']:[]).concat(shown).forEach(function(p){
+    var at=position[p],node=svg('g',{'class':'relation-node'+(p==='player'?' hub':''),transform:'translate('+at[0]+' '+at[1]+')'});
+    node.appendChild(svg('circle',{r:p==='player'?32:24}));
+    var letters=svg('text',{'text-anchor':'middle',dy:'.35em','class':'letters'});letters.textContent=names[p].split(/[\s-]+/).map(function(w){return w.charAt(0)}).join('').slice(0,3).toUpperCase();node.appendChild(letters);
+    var label=svg('text',{'text-anchor':'middle',y:p==='player'?54:44});label.textContent=names[p].length>20?names[p].slice(0,19)+'…':names[p];node.appendChild(label);
+    activate(node,names[p],function(){choose([p])});g.appendChild(node);
+  });
+  return {node:g,cut:people.length>shown.length};
+}
+function relations(){
+  return get('/api/relations').then(function(r){
+    if(current!=='relations')return;
+    clearList(content);content.appendChild(el('h2',null,tr('tab.relations')));
+    if(!r.links.length){content.appendChild(el('p','empty',tr('relations.none')));return}
+    content.appendChild(el('p','state-list',tr('relations.intro',{name:r.player_name})));
+    var list=el('div','grid'),title=el('h3',null,tr('relations.all')),all=el('button','relation-all',tr('relations.all'));all.type='button';
+    title.tabIndex=-1;
+    function choose(ids){
+      var kept=r.links.filter(function(l){return !ids||ids.every(function(p){return l.from_id===p||l.to_id===p})});
+      clearList(list);kept.forEach(function(l){list.appendChild(relationCard(l))});
+      var named={};r.links.forEach(function(l){named[l.from_id]=l.from_name;named[l.to_id]=l.to_name});
+      title.textContent=ids?ids.map(function(p){return named[p]}).join(' · '):tr('relations.all');all.hidden=!ids;
+      if(ids){title.focus({preventScroll:true});title.scrollIntoView({block:'center'})}
+    }
+    var graph=relationGraph(r.links,choose);content.appendChild(graph.node);
+    var legend=el('p','relation-legend');legend.setAttribute('aria-label',tr('relations.legend'));
+    Object.keys(TONE_STYLE).forEach(function(t){
+      if(!r.links.some(function(l){return l.tone===t}))return;
+      var s=el('span'),i=svg('svg',{viewBox:'0 0 34 8',width:34,height:8,'aria-hidden':'true'});i.appendChild(toneLine(t,{d:'M3 4 H31'}));s.appendChild(i);s.appendChild(document.createTextNode(tr('tone.'+t)));legend.appendChild(s);
+    });
+    content.appendChild(legend);if(graph.cut)content.appendChild(el('p','state-list',tr('relations.more',{n:GRAPH_PEOPLE})));
+    content.appendChild(title);all.addEventListener('click',function(){choose(null)});content.appendChild(all);content.appendChild(list);choose(null);
+  }).catch(error);
+}
+
 function error(e){var z=document.getElementById('state');clearList(z);z.className='state error';z.textContent=tr('read.failed')+(e&&e.message?e.message:e);}
 
 function loadTab(seq){
   content.className='c-'+current;
-  var shown=({story:initialStory,scene:scene,npc:npc,possessions:possessions,agenda:agenda,summaries:summaries,abilities:abilities,creations:creations})[current](seq);
+  var shown=({story:initialStory,scene:scene,npc:npc,possessions:possessions,agenda:agenda,summaries:summaries,abilities:abilities,creations:creations,relations:relations})[current](seq);
   bottomVisible();
   return shown;
 }
@@ -968,7 +1054,7 @@ function cycle(){
   retry.then(function(){return get('/api/state')}).then(function(e){
     var before=state;state=e;renderHeader();waitingButtons();undoButton();updateClock();applyTheme();
     if(!ready){ready=true;restoreDraft();showTabs();loadTab();return}
-    if(before&&before.creations_tab!==e.creations_tab)showTabs();
+    if(before&&(before.creations_tab!==e.creations_tab||before.relations_tab!==e.relations_tab))showTabs();
     var listEl=document.getElementById('listEl');
     if(current==='story'&&!query&&!storyLoading&&!(listEl&&listEl.dataset.loaded)&&!fieldBusy())initialStory();
     else newTurns();

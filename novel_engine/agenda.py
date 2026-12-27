@@ -15,6 +15,7 @@ PACKET_CHARS = 16000
 RESPONSE_LIMIT = 32
 CHRONICLE_PREFIX = 'chronicle:'
 QUIET_NEWS_PREFIX = 'pacing:quiet_news:'
+RELATION_PREFIX = 'relation:'
 CHRONICLE_REPORTS = 2
 CHRONICLE_REPORT_DELAY = 2 * 1440
 # A scene may run this many minutes past the arcs review before it has to be cut (3 hours).
@@ -24,8 +25,8 @@ JUST_REACHED_MINUTES = 5
 
 
 def manifests(entry):
-    """An interruption, a manifestation of the chronicle or quiet news must be perceived by the player."""
-    return bool(entry['interrupt'] or entry['entry_id'].startswith((CHRONICLE_PREFIX, QUIET_NEWS_PREFIX)))
+    """An entry whose outcome may be shown to the player although the entry itself stays private."""
+    return bool(entry['interrupt'] or entry['entry_id'].startswith((CHRONICLE_PREFIX, QUIET_NEWS_PREFIX, RELATION_PREFIX)))
 
 
 def opening_minute(config):
@@ -290,7 +291,7 @@ class Agenda:
         source=next((e for e in events if e['event_id']==reference),None)
         if reference.startswith('agenda:'):
             source=self.get(reference.removeprefix('agenda:'))
-        elif reference.startswith(('plan:','canon:','chronicle:','arc:','arc_fact:')):
+        elif reference.startswith(('plan:','canon:','chronicle:','arc:','arc_fact:',RELATION_PREFIX)):
             source={'audience':['narrator']}
         elif source is None:
             row=self.con.execute('SELECT payload FROM events WHERE event_id=?',(reference,)).fetchone()
@@ -432,6 +433,10 @@ class Agenda:
 
         Several of them come due on the same minute and the narrator tends to forget some, which refused
         every turn that moved the clock. They stay due and are proposed late at the next turn instead."""
+        if identifier.startswith(RELATION_PREFIX):
+            # A tension between characters waits in the same way: it never costs the player a turn.
+            entry=self.get(identifier)
+            return bool(entry and not entry['interrupt'] and 'player' not in entry['audience'])
         if not re.match(r'npc_step\d*:',identifier):return False
         entry=self.get(identifier)
         return bool(entry and not entry['interrupt'] and entry['kind']=='project' and 'player' not in entry['audience'])

@@ -176,6 +176,8 @@ def main():
                 assert any(v['entity_id']=='lina' for v in packet['campaign_creations'])
                 assert any(v['entity_id']=='lina_mission' for v in packet['campaign_creations'])
                 response['narration']='Lina knows the trails of the town. The mission requires a report before any bounty.'
+    if role=='narrator' and packet['campaign_rules'].get('relation_format')=='1':
+        response.update(relation_updates=[],relation_unchanged=packet['character_relations']['to_review'])
     if schema is not None: validate(schema, response)
     print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps(response)}}))
     print(json.dumps({'type':'turn.completed','usage':{'input_tokens':0,'output_tokens':0}}))

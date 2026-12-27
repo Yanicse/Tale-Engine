@@ -5,7 +5,7 @@ machine, loads no external resource (fonts and icons are bundled) and shows only
 
 ## What it shows
 
-Tabs: Story, Scene, NPC, Possessions, Agenda, Summaries, Abilities, and Creations when the campaign uses them. The input
+Tabs: Story, Scene, NPC, Possessions, Agenda, Summaries, Abilities, and Creations and Relations when the campaign uses them. The input
 box sends an action through the same path as `novel play`; the engine selector lists `codex`, `claude`, `api` and
 `manual`. A pending action shows its text, what stopped the last answer, how many answers are left and
 the Resume, Retry and Re-evaluate buttons, with the useful one highlighted. A refusal is shown in words only: the
@@ -25,6 +25,10 @@ the archives of the calls are not touched. A turn without its own restore point 
 In the Story tab, "Go to a day" opens the story where a fictional day begins; from there, and from a search result, it reads onward.
 
 The Abilities tab shows separate hit point and mana bars, mana costs, charges and cooldown availability.
+
+The Relations tab draws what the character can perceive: one line per direction, its style telling the tone. Choosing a person or a
+line lists the bond, the last meeting, the open grievances, debts and promises, and each change with a link to its passage. The
+levels and opinions the narrator keeps private are never sent to the page.
 
 ## Presentation comes from the novel pack
 
@@ -48,5 +52,5 @@ description; patterns of your `theme.json` come first. Valid names are the files
 ## Endpoints
 
 All `GET`, JSON, player audience only: `/api/state`, `/api/config`, `/api/story?n=&before=&after=`, `/api/days`, `/api/search?q=`,
-`/api/possessions`, `/api/npc`, `/api/agenda`, `/api/summaries`, `/api/abilities?q=`, `/api/creations`, `/api/turn`.
+`/api/possessions`, `/api/npc`, `/api/agenda`, `/api/summaries`, `/api/abilities?q=`, `/api/creations`, `/api/relations`, `/api/turn`.
 `POST /api/turn` sends an action (`{text, engine, mode}`); only one turn can run at a time. `POST /api/undo` takes back the last one.

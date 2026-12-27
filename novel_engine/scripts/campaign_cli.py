@@ -85,10 +85,11 @@ def main():
         raw=sys.stdin.read() if args.file=='-' else Path(args.file).read_text(encoding='utf-8')
         payload=json.loads(raw)
         if 'proposal' in payload:
-            if set(payload)-{'proposal','agenda_changes','memory_updates','creation_updates'}:
+            if set(payload)-{'proposal','agenda_changes','memory_updates','creation_updates','relation_changes'}:
                 raise ValueError('Unknown field in the manual application envelope.')
             output=campaign.apply(payload['proposal'],agenda_changes=payload.get('agenda_changes'),
-                memory_updates=payload.get('memory_updates'),creation_updates=payload.get('creation_updates'))
+                memory_updates=payload.get('memory_updates'),creation_updates=payload.get('creation_updates'),
+                relation_changes=payload.get('relation_changes'))
         else:
             output=campaign.apply(payload)
         if args.short:

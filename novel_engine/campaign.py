@@ -246,7 +246,7 @@ class Campaign:
                     'state':state, 'context':context, 'model_proposal':template,
                     'previous_result':previous,
                     'campaign_rules':{key:config[key] for key in (
-                        'rule_ids','resource_owners','seed_references','solar_schedule','rules_pending_details','spell_cost_rules','character_rules','character_sheet','player_description','possession_rules','mechanics','creation_format','recovery_policy','narration_language','world_rules')
+                        'rule_ids','resource_owners','seed_references','solar_schedule','rules_pending_details','spell_cost_rules','character_rules','character_sheet','player_description','possession_rules','mechanics','creation_format','recovery_policy','narration_language','world_rules','relation_format')
                         if key in config},
                     'narrator_preparation':config.get('private_preparation')}
             if memory is not None:
@@ -258,6 +258,10 @@ class Campaign:
             prepared['npc_sheets'], prepared['npc_diagnostic'] = npc_sheets(
                 state, CreationRegistry(con).latest(), pending['text'] if pending else '',
                 resumed['session']['scene'])
+            from . import relations
+            if relations.active(config):
+                prepared['character_relations'] = relations.RelationRegistry(con).packet(
+                    state, config, pending['text'] if pending else '', resumed['session']['scene'])
             from .agenda import Agenda
             agenda=Agenda(con)
             agenda.sync_commitments(state)
@@ -283,7 +287,7 @@ class Campaign:
             return prepared
 
     def apply(self, proposal, background=False, memory_updates=None, agenda_changes=None, expected_versions=None,
-              creation_updates=None, location_reminders=None):
+              creation_updates=None, location_reminders=None, relation_changes=None):
         check('proposal', proposal)
         with self.transaction() as con:
             from .creations import CreationRegistry
@@ -334,6 +338,15 @@ class Campaign:
                     record_reminders(session, reminder_before, self._state(con), result['applied_events'],
                                      location_reminders or [])
                     self._save_session(con, session)
+                    from . import relations
+                    if relations.active(config) and relation_changes is not None:
+                        con.execute('SAVEPOINT relations')
+                        try:
+                            relations.RelationRegistry(con).apply(relation_changes, proposal, self._state(con), config)
+                        except (ValueError, KeyError, TypeError, sqlite3.Error):
+                            # The turn is worth more than its relations: they are proposed again next turn.
+                            con.execute('ROLLBACK TO relations')
+                        con.execute('RELEASE relations')
             return result
 
     @staticmethod
@@ -378,6 +391,14 @@ class Campaign:
         with self.transaction() as con:
             return {'status':'creations','creations':CreationRegistry(con).packet(query,recipient)}
 
+    def relation_report(self, request_id):
+        """What the engine kept, limited or dropped among the relations of a turn."""
+        with self.transaction() as con:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name='relation_receipts'").fetchone():
+                return None
+            row = con.execute('SELECT report FROM relation_receipts WHERE request_id=?', (request_id,)).fetchone()
+            return json.loads(row[0]) if row else None
+
     def recover_memory(self, request_id, query, reset=False):
         from .indexed_memory import MemoryIndex
         with self.transaction() as con:
@@ -398,6 +419,9 @@ class Campaign:
             group={'object':'inventory','project':'projects','relation':'relations','power':'powers'}.get(prefix.strip())
             if group:
                 value=state.get(group,{}).get(key.strip())
+                if value is None and group=='relations':
+                    from .relations import RelationRegistry
+                    value=RelationRegistry(con).current(key.strip())
                 count=budget.state()['searches']+1
                 packet={'group':group,'key':key.strip(),'entity':value,
                         'proofs':[{'reference':prefix.strip()+':'+key.strip()}] if value is not None else []}

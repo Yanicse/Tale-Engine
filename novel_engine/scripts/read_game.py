@@ -151,6 +151,7 @@ def make_handler(reader, port, turns):
                     '/api/summaries': lambda: reader.summaries(),
                     '/api/abilities': lambda: reader.abilities(query.get('q', '')),
                     '/api/creations': lambda: reader.creations(),
+                    '/api/relations': lambda: reader.relations(),
                     '/api/turn': lambda: turns.read(),
                 }
                 if url.path not in routes:

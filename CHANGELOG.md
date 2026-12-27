@@ -31,6 +31,7 @@ Instruction texts and rules changed in this release (the narrator, common, posse
 - With the bounded recovery on, an answer the engine refuses to record is corrected once automatically, like an answer refused by the validation.
 - A new attempt after a refusal sends the narrator the reason and, when it fits the context budget, the refused answer to correct (`turn_correction`), as editing context that authorizes no reference.
 - An exchange requested by its exact reference comes back with the changes and asset operations recorded in its events, and the prompt tells the narrator how to go on when the archives hold no figure.
+- Relations between characters (`novel configure --relations on`, on for new campaigns): one sheet per direction with levels, opinion, last meeting, grievances, debts, promises and a sourced history. The narrator gives a verdict for each pair of the scene; an unusable entry never refuses a turn. Strong tensions feed private agenda entries. The reading page gets a Relations tab with a graph of what the character can perceive, and `novel relations` shows them or finds those of a story already played. Without the format, prompts and answers do not change.
 
 ### Changed
 

@@ -312,7 +312,8 @@ class Routine:
                 version = '1.3' if prepared['campaign_rules'].get('mechanics') else '1.2'
                 schema = response_schema(version=version, references=packet['allowed_references'],
                     memory_references=packet.get('memory_references'),
-                    creations=prepared['campaign_rules'].get('creation_format') == '1')
+                    creations=prepared['campaign_rules'].get('creation_format') == '1',
+                    relations=prepared['campaign_rules'].get('relation_format') == '1')
                 if policy['signals'] and isinstance(schema.get('properties'), dict):
                     schema['properties']['routine_signals'] = {'type': 'array', 'maxItems': 12, 'items': {
                         'type': 'object', 'additionalProperties': False,
@@ -343,6 +344,8 @@ class Routine:
                          'agenda_updates': [], 'continuation': None, 'roll_checks': []}
                 if prepared['campaign_rules'].get('creation_format') == '1':
                     model.update(creation_schema_version='1', creation_updates=[])
+                if prepared['campaign_rules'].get('relation_format') == '1':
+                    model.update(relation_updates=[], relation_unchanged=[])
                 if self.policy['signals']:
                     model['routine_signals'] = []
             write_json(folder / 'model_answer.json', model)
@@ -538,7 +541,7 @@ class Routine:
             raise ValueError('The answer exceeds the bound of this routine step.')
         return self.campaign.apply(proposal, agenda_changes=loop._agenda_changes,
             memory_updates=loop._memory_updates, creation_updates=loop._creation_updates,
-            location_reminders=loop._location_reminders,
+            location_reminders=loop._location_reminders, relation_changes=loop._relation_changes,
             expected_versions=prepared['state']['versions'])
 
     def report(self):

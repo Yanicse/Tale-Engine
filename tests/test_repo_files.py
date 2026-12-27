@@ -7,7 +7,7 @@ from novel_engine import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = set(cli.SCRIPTS) | {'doctor', 'init', 'ingest', 'canon', 'character', 'campaign', 'example', 'validate', 'unblock', 'undo',
-                                 'configure'}
+                                 'configure', 'relations'}
 LINK = re.compile(r'(?:\]\(|src=")([^)"#\s]+)')
 
 

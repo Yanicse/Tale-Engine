@@ -42,7 +42,8 @@ MAX_TURN_EVENTS = 64
 DEFAULT_NARRATIVE_TIMEOUT = 240
 
 
-def response_schema(legacy=False, references=None, version='1.1', memory_references=None, creations=False):
+def response_schema(legacy=False, references=None, version='1.1', memory_references=None, creations=False,
+                    relations=False):
     schema = load_schema('proposal')
     for key in ('schema_version','request_id','campaign_id','expected_state_version'):
         del schema['properties'][key]
@@ -92,6 +93,11 @@ def response_schema(legacy=False, references=None, version='1.1', memory_referen
         schema['properties']['creation_schema_version'] = {'type':'string','const':'1'}
         schema['properties']['creation_updates'] = updates_schema()
         schema['required'] += ['creation_schema_version','creation_updates']
+    if relations:
+        from .relations import response_fields
+        fields = response_fields()
+        schema['properties'].update(fields)
+        schema['required'] += list(fields)
     if references is not None:
         local=['current_event:'+str(i) for i in range(MAX_TURN_EVENTS)]
         choices=sorted(set(references)|set(local)|{'current_action'})
@@ -120,8 +126,12 @@ def normalize_response(response):
         if any(key in response for key in ('agenda_updates','continuation','roll_checks')):
             raise ValueError('Agenda fields in an old narrative envelope.')
         response.update(narrative_schema_version='1.1',agenda_updates=[],continuation=None,roll_checks=[])
+    relations = 'relation_updates' in response or 'relation_unchanged' in response
+    if relations:
+        from .relations import clean_response
+        clean_response(response)
     validate(response_schema(version=response.get('narrative_schema_version', '1.1'),
-                             creations='creation_schema_version' in response),response)
+                             creations='creation_schema_version' in response, relations=relations),response)
     if response['narrative_schema_version'] not in ('1.1', '1.2','1.3'):
         raise ValueError('Unknown narrative version.')
     if response['memory_request'] and (response['events'] or response['blocking_questions'] or response['memory_updates']
@@ -193,10 +203,16 @@ class CodexNarrator:
             memory_references=packet.get('memory_references')
         version='1.3' if '\nCURRENT TURN\n' in prompt and packet['campaign_rules'].get('mechanics') else '1.2'
         creations = '\nCURRENT TURN\n' in prompt and packet['campaign_rules'].get('creation_format')=='1'
-        return response_schema(references=references, version=version, memory_references=memory_references, creations=creations)
+        return response_schema(references=references, version=version, memory_references=memory_references, creations=creations,
+                               relations='\nCURRENT TURN\n' in prompt and packet['campaign_rules'].get('relation_format')=='1')
 
     def validate_response(self, response, schema):
-        validate(schema,normalize_response(response))
+        response=normalize_response(response)
+        if 'relation_updates' in schema['properties']:
+            # An engine that leaves the relations out loses only them, never the turn.
+            response.setdefault('relation_updates',[])
+            response.setdefault('relation_unchanged',[])
+        validate(schema,response)
 
     def generate(self, prompt):
         configured_effort = self.effort

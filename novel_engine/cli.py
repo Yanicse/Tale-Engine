@@ -252,6 +252,9 @@ def campaign_new(args):
     config['creation_format'] = None if getattr(args, 'no_creations', False) else '1'
     # The narrator receives a few sourced claims of the canon at each turn, chosen locally.
     config['canon_selection'] = {'version': 1, 'enabled': True}
+    # Relations between characters are recorded, with their history, unless the author turns them off.
+    if not getattr(args, 'no_relations', False):
+        config['relation_format'] = '1'
     if getattr(args, 'bounded_recovery', False):
         from .bounded_resume import POLICY
         config['recovery_policy'] = POLICY
@@ -339,11 +342,45 @@ def configure(args):
     flag = {'on': True, 'off': False, None: None}
     try:
         report = run(target_campaign(args), args.apply, flag[args.creations], flag[args.bounded_recovery],
-                     flag[args.canon_selection], flag[args.quiet_news], NOVELS)
+                     flag[args.canon_selection], flag[args.quiet_news], NOVELS, flag[args.relations])
     except ValueError as error:
         raise SystemExit(str(error))
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
+
+
+def relations(args):
+    from .adapters import ModelUnavailable
+    try:
+        return run_relations(args)
+    except (ModelUnavailable, ValueError) as error:
+        raise SystemExit(str(error))
+
+
+def run_relations(args):
+    from .relations_backfill import Backfill
+    campaign = target_campaign(args)
+    if args.action == 'show':
+        from .reader import Reader
+        report = Reader(campaign.path).relations() or {'status': 'inactive',
+            'next': 'novel configure --relations on --apply'}
+        wanted = ' '.join(args.words).casefold()
+        if wanted and 'links' in report:
+            report['links'] = [link for link in report['links']
+                               if wanted in (link['from_name'] + ' ' + link['to_name']).casefold()]
+    elif args.action == 'import':
+        report = Backfill(campaign).run_import(args.apply, args.excluded or ())
+    else:
+        work = Backfill(campaign)
+        report = work.plan(args.top)
+        if args.action == 'draft':
+            if args.engine != 'manual' and not args.yes:
+                report['next'] = 'Nothing was sent. Add --yes to run; an interrupted run resumes where it stopped.'
+            else:
+                report = work.draft(args.engine, args.model, args.top, args.limit,
+                                    log=lambda line: print(line, file=sys.stderr))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 1 if report.get('status') == 'interrupted' else 0
 
 
 def run_script(name, rest):
@@ -454,6 +491,7 @@ def dispatch(argv):
     p.add_argument('--start', default='start', help='starting place identifier')
     p.add_argument('--no-creations', action='store_true',
                    help='do not keep a register of invented NPCs, places and quests')
+    p.add_argument('--no-relations', action='store_true', help='do not record the relations between characters')
     p.add_argument('--bounded-recovery', action='store_true',
                    help='allow one automatic correction after a technical failure (off by default)')
     p.set_defaults(func=campaign_new)
@@ -465,7 +503,8 @@ def dispatch(argv):
     p.add_argument('--campaign', help='path of a campaign.sqlite (the active campaign by default)')
     p.add_argument('--apply', action='store_true', help='apply it (preview otherwise); the save is backed up first')
     p.set_defaults(func=undo)
-    p = subs.add_parser('configure', help='switch the creations format, the bounded automatic recovery, the canon selection or the quiet news')
+    p = subs.add_parser('configure', help='switch the creations format, the relations, the bounded automatic recovery, '
+                                          'the canon selection or the quiet news')
     p.add_argument('--campaign', help='path of a campaign.sqlite (the active campaign by default)')
     p.add_argument('--creations', choices=('on', 'off'), help='persistent register of invented NPCs, places and quests')
     p.add_argument('--bounded-recovery', choices=('on', 'off'),
@@ -474,8 +513,23 @@ def dispatch(argv):
                    help='give the narrator the sourced canon claims that match each turn (on for new campaigns)')
     p.add_argument('--quiet-news', choices=('on', 'off'),
                    help='schedule recurring news during quiet stretches, from the pack option quiet_news; off cancels the pending one')
+    p.add_argument('--relations', choices=('on', 'off'), help='recorded relations between characters, with their history')
     p.add_argument('--apply', action='store_true', help='apply it (preview otherwise); the save is backed up first')
     p.set_defaults(func=configure)
+    p = subs.add_parser('relations', help='show the known relations, or find those of a story already played')
+    p.add_argument('action', choices=('show', 'plan', 'draft', 'import'),
+                   help='show them, estimate the reading of the past turns, run it, or import the reviewed draft')
+    p.add_argument('words', nargs='*', help='name to look for (show only)')
+    p.add_argument('--campaign', help='path of a campaign.sqlite (the active campaign by default)')
+    p.add_argument('--engine', choices=('claude', 'codex', 'api', 'manual'), default='manual',
+                   help='engine that reads the past turns (default: manual)')
+    p.add_argument('--model', help='model name (default: the engine default)')
+    p.add_argument('--top', type=int, default=20, help='number of characters to follow (default: 20)')
+    p.add_argument('--limit', type=int, help='stop after this many calls')
+    p.add_argument('--yes', action='store_true', help='run after the estimate (needed for remote engines)')
+    p.add_argument('--except', dest='excluded', action='append', metavar='FROM>TO', help='leave one relation out; repeatable')
+    p.add_argument('--apply', action='store_true', help='import it (preview otherwise); the save is backed up first')
+    p.set_defaults(func=relations)
     for name, summary in SCRIPT_HELP.items():
         p = subs.add_parser(name, help=summary)
         p.add_argument('rest', nargs=argparse.REMAINDER)
