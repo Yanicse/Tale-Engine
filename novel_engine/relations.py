@@ -35,11 +35,14 @@ CONFLICT_DELAY = 1440
 CONFLICT_SPACING = 720
 CONFLICT_COOLDOWN = 3 * 1440
 IDENT = '^[a-z0-9_.-]{1,64}$'
-# First words of a name that are a title, a rank, a kinship or an adjective.
-NOT_NAMES = frozenset('''abbot admiral aunt baron baroness bishop black blind brother captain chief colonel commander count
-    countess dame doctor duchess duke elder emperor empress father general grand grandfather grandmother great judge king
-    lady lieutenant little lord madam madame major marshal master miss mister mistress mother officer prince princess
-    professor queen saint sergeant sister tall uncle white widow young'''.split())
+# First words of a name that are a title, a rank, a kinship, an organization or an adjective.
+NOT_NAMES = frozenset('''abbot admiral agent ambassador archbishop association aunt baron baroness bishop black
+    blind boss brother captain cardinal chairman chairwoman chancellor chief colonel commander company corporal
+    councilor count countess dame deputy detective director doctor duchess duke elder emperor empress father general
+    governor grand grandfather grandmother great guard guild head hunter inspector judge king knight lady leader
+    lieutenant little lord madam madame major manager marshal master mayor minister miss mister mistress mother
+    nurse officer pope president prince princess principal private professor queen representative saint secretary
+    senator sergeant sheriff sister soldier tall team uncle vice warden white widow young'''.split())
 
 
 def active(config):

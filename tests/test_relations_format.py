@@ -315,12 +315,15 @@ class IdentityTests(Fixture):
     def test_either_word_of_a_name_leads_to_its_only_owner_but_a_title_does_not(self):
         config = {'player_name': 'Hero', 'tracked_npcs': [
             {'id': 'mara', 'name': 'Mara Velland'}, {'id': 'orso', 'name': 'Captain Orso'}, {'id': 'pavel', 'name': 'Pavel Reeve'},
-            {'id': 'ilse', 'name': 'Ilse Reeve'}, {'id': 'dr_holm', 'name': 'Doctor Holm'}]}
+            {'id': 'ilse', 'name': 'Ilse Reeve'}, {'id': 'dr_holm', 'name': 'Doctor Holm'},
+            {'id': 'bram', 'name': 'Inspector Bram'}, {'id': 'steward', 'name': 'Company Steward'}]}
         with self.c.transaction() as con:
             people = Identities(con, self.c_state(con), config)
             self.assertEqual(people.cited('Mara waves.'), ['mara'])
             self.assertEqual(people.cited('Velland waves at Orso.'), ['mara', 'orso'])
             self.assertEqual(people.cited('The Captain and the Doctor wait. Captain! Doctor!'), [])
+            self.assertEqual(people.cited('An Inspector of the Company waits.'), [])
+            self.assertEqual(people.cited('Bram waits.'), ['bram'])
             self.assertEqual(people.cited('Reeve is late.'), [])  # Shared by two people: identifies none.
             self.assertEqual(people.cited('Pavel sees Ilse.'), ['pavel', 'ilse'])
             self.assertEqual(people.resolve('unknown', 'Mara'), 'mara')
