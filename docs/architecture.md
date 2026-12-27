@@ -25,7 +25,9 @@ Everything that matters is in SQLite. The engine is Python's standard library on
    (each with causes and an audience), blocking questions, memory requests and updates, agenda commands.
 4. **Validate.** The answer is checked against the schema, the allowed references, and local rules: possessions, money
    and mana costs are computed by the program, consequences must match the final state, and text coherence is
-   checked.
+   checked. A consequence that only describes the turn (an arrival, a piece of knowledge, a reminder, an intention, a
+   commitment, a project) and does not match is left out of the public list; one about money, objects, health, mana or
+   charges refuses the turn, and so does an arrival the state never recorded.
 5. **Apply and record** in one transaction, keyed by the request identifier, so a repeated request returns the same result.
 6. **Display** only after the save.
 

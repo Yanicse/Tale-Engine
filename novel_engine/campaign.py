@@ -514,8 +514,10 @@ class Campaign:
                 config = json.loads(con.execute('SELECT config FROM campaign WHERE id=1').fetchone()[0])
                 from .possessions import materialize, validate_transition, validate_narration
                 resolved_events = []
+                inventory_moves = any(op['inputs'] or op['outputs'] for e in proposal['events']
+                                      for op in e.get('asset_operations', []))
                 last_minute = state['world_minute']
-                for event in proposal['events']:
+                for index, event in enumerate(proposal['events']):
                     before_assets = deepcopy(updated)
                     from .mechanics import materialize as mechanical_materialize
                     event = mechanical_materialize(updated,event,config)
@@ -549,7 +551,10 @@ class Campaign:
                         updated['world_second']=event.get('world_second',0)
                     if before_event is not None:
                         validate_character_transition(before_event, updated, config)
-                    validate_transition(before_assets, updated, event, config)
+                    try:
+                        validate_transition(before_assets, updated, event, config, inventory_moves)
+                    except ValueError as exc:
+                        raise ValueError(f'{exc}. Event index: {index}.') from exc
                     resolved_events.append(event)
                     updated['applied_event_ids'].append(event['event_id'])
                 updated['state_version'] += 1

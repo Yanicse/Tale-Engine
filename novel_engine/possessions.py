@@ -212,8 +212,11 @@ def _goods_claim(text):
                for sentence in re.split(r'[.;\n]', text))
 
 
-def validate_transition(before, after, event, config):
-    """Structural checks and explicit announcements, without claiming to understand every story."""
+def validate_transition(before, after, event, config, inventory_moves=False):
+    """Structural checks and explicit announcements, without claiming to understand every story.
+
+    `inventory_moves` says that another event of the same turn records goods: a delivery described when it
+    leaves and recorded when it arrives is not a missing update."""
     if not config.get('possession_rules'):
         return
     validate_assets(after, config)
@@ -259,7 +262,7 @@ def validate_transition(before, after, event, config):
     if payment_claim and not any(op['money_delta'] for op in operations):
         raise ValueError('Payment announced without a monetary operation')
     goods_claim = _goods_claim(positive)
-    if goods_claim and not changed_items:
+    if goods_claim and not changed_items and not inventory_moves:
         raise ValueError('Movement of goods announced without an inventory update')
 
 
@@ -268,14 +271,20 @@ def validate_narration(before, after, proposal, config):
     if not config.get('possession_rules'):
         return
     operations = [op for event in proposal['events'] for op in event.get('asset_operations', [])]
-    from .narrative_coherence import NUMBER, assertions
+    from .narrative_coherence import assertions
     text = '\n'.join(assertions(proposal['narration']))
     positive = _positive(text)
-    duration = (rf'(?:(?:the rest of|the better part of|half)\s+)?'
-                rf'(?:(?:a|an|the|all|some|another|several|a few|{NUMBER})\s+)?'
-                r'(?:time|seconds?|minutes?|hours?|days?|mornings?|afternoons?|evenings?|nights?|weeks?|months?|years?)'
+    # Up to five words before the duration ("the next four hours", "most of a quiet evening"), never a coin among them.
+    money = '|'.join(sorted({'coins?', 'money', 'gold', 'silver', 'copper', 'currency', *(
+        re.escape(word) for currency in config['possession_rules']['currencies'].values()
+        for word in _plain(currency['label']).split() if len(word) > 2)}))
+    duration = (rf'(?:(?!(?:{money})\b)[\w-]+\s+){{0,5}}?'
+                r'(?:time|seconds?|minutes?|hours?|days?|mornings?|afternoons?|evenings?|nights?|weekends?|weeks?|months?|years?)'
                 r"\b(?!['\u2019-]|\s+(?:of|worth)\b)")
-    payment_text = re.sub(rf'\byou spends?\s+{duration}', '', positive)
+    idioms = (r'\byou pays?\s+(?:(?:close|closer|little|no|more|full|her|him|them|it)\s+){0,2}'
+              r'(?:attention|heed|mind|(?:your |my |his |her )?respects|a (?:short |quick )?visit)\b'
+              r'|\byou collects?\s+(?:yourself|your (?:thoughts|breath|wits|bearings))\b')
+    payment_text = re.sub(rf'\byou spends?\s+{duration}|{idioms}', '', positive)
     if re.search(r'\byou (?:pays?|spends?|collects?)\b', payment_text) and not any(op['money_delta'] for op in operations):
         raise ValueError('Expense or gain in the narration without a monetary operation')
     if _goods_claim(positive) and before['inventory'] == after['inventory']:

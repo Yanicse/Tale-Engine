@@ -48,6 +48,8 @@ Instruction texts and rules changed in this release (the narrator, common, posse
 - The agenda refusals for a crossed deadline and for an open agreement name the entry and the expected minute and second. The agenda, structure and possessions prompts explain how to settle an agreement, where player knowledge and intentions are written, and what to do with recovered goods that were never registered.
 - The reading page gives speech that follows narration in the same paragraph its own dialogue paragraph, also in the Scene tab, and hides the day/night filter of the abilities when no ability belongs to a phase.
 - The fictional clock of the reading page sits above the input box, with a smaller dial, and its date stays visible on a narrow screen.
+- A public consequence that only describes the turn (arrival, knowledge, reminder, intention, commitment, project) and does not match the final state is left out of the public list instead of refusing the whole turn. Money, objects, health, mana and charges stay strict, like an arrival that never moved the player and knowledge from a private source. A gain of a currency labelled `acquisition` is read as a `payment`.
+- Time, attention, visits and composure are no longer read as expenses ("You spend the next four hours", "You pay attention", "You collect yourself"), and goods described in one event may be recorded by another event of the same turn.
 - The default Codex model is `gpt-6.2-sol`.
 
 ### Fixed
@@ -86,6 +88,8 @@ Instruction texts and rules changed in this release (the narrator, common, posse
 - The agenda check no longer stops on an event without a date or on a mechanical operation that is not an object: the event is left as written for the schema check to refuse. New tests cover the stretched clock, the cases where a fight or an interruption overtakes quiet news, and the validation of `opening_minute_of_day` and `quiet_news`.
 - The `novel` commands answer a user mistake with one line instead of a traceback: no usable active campaign (missing, unreadable or empty `active.json`), a damaged or missing save, a book `novel ingest` cannot read, `--volume` below 1, a pack name that is empty or a path (`novel init ""` wrote into `novels/` itself), and a pack file that is a folder. A pack JSON file saved with a UTF-8 byte order mark is read instead of being reported as invalid JSON.
 - No test works in the real `novels/` and `campaigns/` folders any more: six test files created a campaign there under a fixed name and removed it afterwards, which would have deleted a real campaign of that name, and an interrupted run left the active selection on a test campaign. They share a throwaway home (`tests/home.py`) and a test refuses any new use of the real folders.
+- A public intention that states the intention the same event gives the player, an acquisition sold or used later in the turn, and a quiet news entry closed on a private event next to its visible notice no longer refuse the turn.
+- A refusal about goods or money names the index of its event.
 
 ### Removed
 

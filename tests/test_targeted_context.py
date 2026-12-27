@@ -573,13 +573,20 @@ class CalculatedConsequencesTests(reliability.MechanicFixture):
 
     def test_auto_value_does_not_bypass_private_or_missing_operations(self):
         before = self.c.state()
-        for kind, path in [('healing', '/resources/player_hp'), ('arrival', '/positions/faction'),
-                           ('knowledge', '/knowledge/player'), ('payment', '/resources/player_hp')]:
+        for kind, path in [('healing', '/resources/player_hp'), ('payment', '/resources/player_hp')]:
             with self.subTest(kind=kind):
                 result, _ = self.apply_ops([], claims=[self.claim(kind, path)])
                 self.assertEqual(result['status'], 'rejected', result)
                 self.assertEqual(result['narration'], '')
                 self.assertEqual(self.c.state(), before)
+        # A claim that only describes the turn is left out instead: nothing private becomes public.
+        for kind, path in [('arrival', '/positions/faction'), ('knowledge', '/knowledge/player')]:
+            with self.subTest(kind=kind):
+                result, _ = self.apply_ops([], claims=[self.claim(kind, path)])
+                self.assertEqual(result['status'], 'recorded', result)
+                self.assertEqual(result['applied_events'][0]['public_consequences'], [])
+                for group in ('positions', 'knowledge', 'resources'):
+                    self.assertEqual(self.c.state()[group], before[group])
 
     def test_payment_and_acquisition_fill_the_exact_final_object(self):
         with self.c.transaction() as con:

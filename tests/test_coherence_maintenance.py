@@ -71,15 +71,107 @@ class Fixture(unittest.TestCase):
     def reject(self, text, operations=(), claims=()):
         before = self.c.state()
         scene = self.c.resume()['session']['scene']
+        journal = self.c.journal('player')
         result, _ = self.submit(text, operations, claims)
         self.assertEqual(result['status'], 'rejected', result)
         self.assertEqual(result['narration'], '')
         self.assertEqual(Campaign(self.c.path).state(), before)
         self.assertEqual(self.c.resume()['session']['scene'], scene)
-        self.assertEqual(self.c.journal('player'), [])
+        self.assertEqual(self.c.journal('player'), journal)
 
 
 class CoherenceTests(Fixture):
+    def test_public_intention_can_describe_the_same_events_player_intention(self):
+        state = self.c.state()
+        path = '/intentions/player'
+        intention = 'Ask for a delivery quote.'
+        e = event(state, 'The player decides to ask for a quote.',
+                  [{'operation': 'set', 'path': path, 'value': intention}])
+        e['public_consequences'] = [{'kind': 'intention', 'path': path,
+                                     'value_json': json.dumps(intention), 'source_reference': e['event_id']}]
+        p = proposal(state, 'You decide to ask for a quote.', [e])
+        result = self.c.apply(p)
+        self.assertEqual(result['status'], 'recorded', result)
+        self.assertEqual(self.c.state()['intentions']['player'], intention)
+        self.assertEqual(self.c.public_consequences(p['request_id']),
+                         [{'kind': 'intention', 'path': path, 'value': intention}])
+
+    def test_recall_and_intention_that_label_an_accomplishment_are_left_out_of_the_public_list(self):
+        state = self.c.state()
+        for kind, path, value in (('recall', '/intentions/player', 'Ask for a quote.'),
+                                  ('intention', '/positions/player', 'market')):
+            with self.subTest(kind=kind, path=path):
+                e = event(state, 'The proposal changes the state.',
+                          [{'operation': 'set', 'path': path, 'value': value}])
+                e['public_consequences'] = [{'kind': kind, 'path': path,
+                                             'value_json': json.dumps(value), 'source_reference': e['event_id']}]
+                p = proposal(state, 'You consider your options.', [e])
+                result = self.c.apply(p)
+                self.assertEqual(result['status'], 'recorded', result)
+                self.assertEqual(self.c.public_consequences(p['request_id']), [])
+                state = self.c.state()
+
+    def test_a_wrong_descriptive_claim_never_refuses_the_turn(self):
+        self.submit('You look around.')
+        for claim in (
+                {'kind': 'knowledge', 'path': '/knowledge/harbor_rumor', 'value_json': '"A ship is late."'},
+                {'kind': 'knowledge', 'path': '/knowledge/player', 'value_json': '@final_state'},
+                {'kind': 'arrival', 'path': '/positions/npc_mira', 'value_json': '@final_state'},
+                {'kind': 'intention', 'path': '/nowhere/player', 'value_json': 'not json'}):
+            for source in ('current_event', 'demo:unknown_source'):
+                with self.subTest(claim=claim, source=source):
+                    state = self.c.state()
+                    e = event(state, 'Fictional operation.', [])
+                    e['public_consequences'] = [
+                        {**claim, 'source_reference': e['event_id'] if source == 'current_event' else source}]
+                    p = proposal(state, 'You look around.', [e])
+                    self.assertEqual(self.c.apply(p)['status'], 'recorded')
+                    self.assertEqual(self.c.public_consequences(p['request_id']), [])
+
+    def test_knowledge_gained_by_the_players_own_action_is_public(self):
+        state = self.c.state()
+        p = proposal(state, 'You hear a noise.', [event(state, 'A noise.', [
+            {'operation': 'set', 'path': '/knowledge/player', 'value': ['noise']}])])
+        action = 'action:' + p['request_id']
+        p['events'][0]['causes'].append(action)
+        p['events'][0]['public_consequences'] = [{'kind': 'knowledge', 'path': '/knowledge/player',
+                                                  'value_json': '["noise"]', 'source_reference': action}]
+        self.assertEqual(self.c.apply(p)['status'], 'recorded')
+        self.assertEqual(self.c.public_consequences(p['request_id']),
+                         [{'kind': 'knowledge', 'path': '/knowledge/player', 'value': ['noise']}])
+
+    def test_coins_labelled_as_an_acquisition_are_a_payment(self):
+        state = self.c.state()
+        e = event(state, 'Fictional gain.', [])
+        e['asset_operations'] = [op('payment', 3)]
+        e['public_consequences'] = [{'kind': 'acquisition', 'path': '/resources/player_silver',
+                                     'value_json': '@final_state', 'source_reference': e['event_id']}]
+        p = proposal(state, 'You receive three coins.', [e])
+        self.assertEqual(self.c.apply(p)['status'], 'recorded')
+        self.assertEqual(self.c.public_consequences(p['request_id'])[0]['kind'], 'payment')
+        # Without the operation, the same claim is a gain that never reached the purse.
+        self.reject('You receive news.', claims=[{**e['public_consequences'][0], 'source_reference': 'x'}])
+
+    def test_time_attention_and_composure_are_not_expenses(self):
+        for text in ('You spend the next four hours clearing the yard.', 'You spend most of a quiet evening on the porch.',
+                     'You pay close attention to her hands.', 'You pay him a short visit.', 'You collect yourself.'):
+            with self.subTest(text=text):
+                self.assertEqual(self.submit(text)[0]['status'], 'recorded')
+        for text in ('You spend three silver coins and an hour later you leave.', "You spend a day's wages.",
+                     'You pay the driver.'):
+            with self.subTest(text=text):
+                self.reject(text)
+
+    def test_goods_described_before_the_event_that_records_them_are_accepted(self):
+        def turn(*operations):
+            state = self.c.state()
+            leaving = event(state, 'The porters bring the materials outside.', [])
+            stored = event(state, 'The lot is stored.', [])
+            stored['asset_operations'] = list(operations)
+            return self.c.apply(proposal(state, 'The yard falls quiet.', [leaving, stored]))
+        self.assertIn('Movement of goods', turn()['reason'])
+        self.assertEqual(turn(op('acquire', outputs={'yard_lot': item(1)}))['status'], 'recorded')
+
     def test_undeclared_payment_variants_and_wrong_direction(self):
         for text in ('You pay three coins.', 'You spend 3 coins.',
                      'You receive three coins.', 'You pay twenty-two coins.'):

@@ -473,18 +473,73 @@ class PublicTests(MechanicFixture):
         self.assertEqual(result['status'],'recorded',result)
         self.assertEqual(self.c.state()['resources']['player_silver'],19)
 
-    def test_recall_or_intention_cannot_create_an_established_result(self):
+    def test_lot_bought_then_sold_is_history_without_a_final_acquisition_claim(self):
+        from novel_engine.consequences import public_projection
+        with self.c.transaction() as con:
+            state = self.c._state(con)
+            state['resources']['player_silver'] = 22
+            config = json.loads(con.execute('SELECT config FROM campaign').fetchone()[0])
+            config['possession_rules'] = {'version': 1, 'currencies': {
+                'player_silver': {'owner_id': 'player', 'label': 'Silver coins'}}}
+            con.execute('UPDATE campaign SET state=?,config=?', (json.dumps(state), json.dumps(config)))
+        for quantity in (None, 1):
+            with self.subTest(quantity=quantity):
+                before = self.c.state()
+                recovered = event(before, 'A lot is recovered.', [])
+                value = item(quantity, precision='unknown' if quantity is None else 'exact')
+                recovered['asset_operations'] = [op('acquire', outputs={'salvage': value})]
+                claim = self.claim('acquisition', '/inventory/salvage', None, recovered['event_id'])
+                claim['value_json'] = '@final_state'
+                recovered['public_consequences'] = [claim]
+                sold = event(before, 'The recovered lot is sold.', [])
+                sold['asset_operations'] = [op('sale', 7, inputs=[{'item_id': 'salvage', 'quantity': quantity}])]
+                claim = self.claim('payment', '/resources/player_silver', None, sold['event_id'])
+                claim['value_json'] = '@final_state'
+                sold['public_consequences'] = [claim]
+                turn = proposal(before, 'The recovered lot is sold for seven silver coins.', [recovered, sold])
+                result = self.c.apply(turn)
+                self.assertEqual(result['status'], 'recorded', result)
+                self.assertNotIn('salvage', self.c.state()['inventory'])
+                self.assertEqual(self.c.state()['resources']['player_silver'], before['resources']['player_silver'] + 7)
+                self.assertEqual(len(result['applied_events']), 2)
+                self.assertTrue(result['applied_events'][0]['asset_operations'])
+                self.assertEqual(result['applied_events'][0]['public_consequences'], [])
+                self.assertEqual(public_projection(result['applied_events']), [{
+                    'kind': 'payment', 'path': '/resources/player_silver',
+                    'value': before['resources']['player_silver'] + 7}])
+                self.assertEqual(self.c.apply(turn), result)
+                self.assertEqual(self.c.state()['resources']['player_silver'], before['resources']['player_silver'] + 7)
+
+    def test_missing_public_value_without_a_valid_later_consumption_still_rejects(self):
+        from novel_engine.consequences import materialize_public
+        for kind, path in [('acquisition', '/inventory/absent'), ('payment', '/resources/absent')]:
+            with self.subTest(kind=kind):
+                e = event(self.c.state(), 'An unsupported consequence.', [])
+                claim = self.claim(kind, path, None, e['event_id'])
+                claim['value_json'] = '@final_state'
+                e['public_consequences'] = [claim]
+                with self.assertRaisesRegex(ValueError, 'missing value'):
+                    materialize_public(self.c.state(), [e])
+
+    def test_recall_or_intention_does_not_publish_an_established_result(self):
         path='/positions/player';value=self.c.state()['positions']['player']
         self.assertEqual(self.apply_ops([],claims=[self.claim('recall',path,value)])[0]['status'],'recorded')
-        before=self.c.state()
-        self.assertEqual(self.apply_ops([],changes=[{'operation':'set','path':path,'value':'route'}],claims=[self.claim('intention',path,'route')])[0]['status'],'rejected')
-        self.assertEqual(self.c.state(),before)
+        result=self.apply_ops([],changes=[{'operation':'set','path':path,'value':'route'}],claims=[self.claim('intention',path,'route')])[0]
+        self.assertEqual(result['status'],'recorded')
+        self.assertEqual(result['applied_events'][-1]['public_consequences'],[])
 
     def test_boolean_and_private_actor_are_not_public_resource_values(self):
+        # A reminder grants nothing: the turn stands and the claim never reaches the public list.
         before=self.c.state()
-        self.assertEqual(self.apply_ops([],claims=[self.claim('recall','/resources/player_resurrections_left',True)])[0]['status'],'rejected')
-        self.assertEqual(self.c.state(),before)
-        self.assertEqual(self.apply_ops([],claims=[self.claim('recall','/intentions/faction',before['intentions']['faction'])])[0]['status'],'rejected')
+        for claim in (self.claim('recall','/resources/player_resurrections_left',True),
+                      self.claim('recall','/intentions/faction',before['intentions']['faction'])):
+            with self.subTest(path=claim['path']):
+                result,_=self.apply_ops([],claims=[claim])
+                self.assertEqual(result['status'],'recorded')
+                self.assertEqual(result['applied_events'][0]['public_consequences'],[])
+        after=self.c.state()
+        self.assertEqual(after['resources'],before['resources'])
+        self.assertEqual(after['intentions'],before['intentions'])
 
 
 def inventory_fixture(campaign,count):
