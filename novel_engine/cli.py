@@ -323,6 +323,17 @@ def unblock(args):
     return 0
 
 
+def undo(args):
+    from .adapters import ModelUnavailable
+    from .undo import undo as run
+    try:
+        report = run(target_campaign(args), args.apply)
+    except (ModelUnavailable, ValueError) as error:
+        raise SystemExit(str(error))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
 def configure(args):
     from .campaign_tools import configure as run
     flag = {'on': True, 'off': False, None: None}
@@ -450,6 +461,10 @@ def dispatch(argv):
     p.add_argument('--campaign', help='path of a campaign.sqlite (the active campaign by default)')
     p.add_argument('--apply', action='store_true', help='apply it (preview otherwise); the save is backed up first')
     p.set_defaults(func=unblock)
+    p = subs.add_parser('undo', help='take back the last action and its answer, up to the last ten')
+    p.add_argument('--campaign', help='path of a campaign.sqlite (the active campaign by default)')
+    p.add_argument('--apply', action='store_true', help='apply it (preview otherwise); the save is backed up first')
+    p.set_defaults(func=undo)
     p = subs.add_parser('configure', help='switch the creations format, the bounded automatic recovery, the canon selection or the quiet news')
     p.add_argument('--campaign', help='path of a campaign.sqlite (the active campaign by default)')
     p.add_argument('--creations', choices=('on', 'off'), help='persistent register of invented NPCs, places and quests')

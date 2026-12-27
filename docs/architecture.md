@@ -56,7 +56,7 @@ the player acts. The player's message always interrupts background work.
 | memory and canon | `memory`, `indexed_memory`, `canon_selection`, `targeted_context`, `canon_build`, `ingest` |
 | world | `agenda`, `agenda_protocol`, `planner`, `arcs`, `routine`, `background`, `scene_pacing` |
 | rules | `possessions`, `character`, `abilities`, `magic`, `cooldowns`, `consequences`, `creations` |
-| maintenance | `campaign_tools` (`novel unblock`, `novel configure`), `world_setup`, `maintenance` |
+| maintenance | `campaign_tools` (`novel unblock`, `novel configure`), `undo` (`novel undo`), `world_setup`, `maintenance` |
 | packs and page | `pack`, `pack_check`, `ui_text`, `reader`, `reader_page.html`, `scripts/read_game.py` |
 | texts | `prompts`, `prompts/en/*.md`, `assets/docs/engine/` (agent rules, contracts, examples) |
 

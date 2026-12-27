@@ -34,7 +34,7 @@ class DocsTest(unittest.TestCase):
 
     def test_every_novel_command_named_exists(self):
         commands = set(cli.SCRIPTS) | {'doctor', 'init', 'ingest', 'canon', 'character', 'campaign', 'example', 'validate',
-                                         'unblock', 'configure'}
+                                         'unblock', 'undo', 'configure'}
         for page in PAGES:
             for name in COMMAND.findall(text(page)):
                 self.assertIn(name, commands, f'{page.name}: novel {name}')

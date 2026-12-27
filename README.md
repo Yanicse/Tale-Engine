@@ -35,7 +35,8 @@ in SQLite after every turn, so you can stop, resume and read it back.
 - **One folder per novel.** A *novel pack* (`novel.json`, `character.json`, `theme.json`, and optionally `chronology.json`,
   `clocks.json`, `arcs.json`) holds everything that is specific to a book; nothing else in the engine knows a novel by name.
 - **Nothing stuck for good.** Every action is saved before any call; each may use two generations, and
-  `novel unblock` grants one more after a backup when a service was down.
+  `novel unblock` grants one more after a backup when a service was down. `novel undo`, or the Undo button of the page, takes
+  back the last action and its answer, up to the last ten.
 
 ## How it works
 

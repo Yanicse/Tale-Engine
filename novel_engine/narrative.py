@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import sqlite3
 import time
 import uuid
 import hashlib
@@ -761,6 +762,13 @@ class NarrativeLoop:
                     if recovery is None or (query and query!=recovery['query']):
                         self.campaign.recover_memory(pending['request_id'],
                             query or previous_attempt['reason'])
+            if text is not None and pending is None:
+                from .undo import save_point
+                try:
+                    save_point(self.campaign)
+                except (OSError,sqlite3.Error) as exc:
+                    # Playing matters more than being able to take this turn back.
+                    self.last_metrics['undo_point'] = 'not saved: '+str(exc)
             prepared = self.campaign.prepare_turn(text,query,reevaluate=reevaluate,narrative_memory=True)
             self.last_metrics['preparation_seconds'] = round(time.monotonic()-started,3)
             if prepared['status']!='ready':
